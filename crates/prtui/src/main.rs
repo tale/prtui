@@ -24,6 +24,7 @@ mod detection;
 mod external;
 mod loading;
 mod local;
+mod themes;
 
 #[derive(Parser)]
 #[command(
@@ -55,6 +56,12 @@ struct Args {
 enum Command {
     /// View staged, unstaged, and untracked local changes
     Diff,
+    /// List the bundled color schemes
+    Themes {
+        /// Print the colors each scheme renders with as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -314,6 +321,11 @@ impl ReviewExit {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+
+    if let Some(Command::Themes { json }) = args.command {
+        themes::print(json);
+        return Ok(());
+    }
 
     if matches!(args.command, Some(Command::Diff)) {
         if args.number.is_some()

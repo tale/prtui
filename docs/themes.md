@@ -27,14 +27,14 @@ To follow the terminal between light and dark, give one scheme for each:
 prtui --theme light:catppuccin-latte,dark:catppuccin-mocha
 ```
 
-Names ignore case. prtui adjusts colors that sit too close to the background, so
-text and diff rows stay readable in every scheme.
+Names ignore case. prtui adjusts code colors that sit too close to the background
+or the diff rows, and the previews below show those adjusted colors.
 
 ## Bundled schemes
 
 Select a name to copy its `--theme` flag. The schemes come from
-[tinted-theming/schemes](https://github.com/tinted-theming/schemes); their authors
-and license are listed in
-[SCHEMES.md](https://github.com/tale/prtui/blob/main/crates/prtui-tui/SCHEMES.md).
+[tinted-theming/schemes](https://github.com/tinted-theming/schemes), and
+[SCHEMES.md](https://github.com/tale/prtui/blob/main/crates/prtui-tui/SCHEMES.md)
+lists their authors and license.
 
 <SchemeGallery />

@@ -94,17 +94,27 @@ impl Theme {
         // A scheme whose text only just clears 4.5:1 still gets some tint.
         let legible = (contrast(foreground, background) * 0.8).min(4.5);
         let surface = |hue, dark, light| {
-            fit(background, hue, strength(dark, light), foreground, legible)
+            fit(
+                background,
+                hue,
+                strength(dark, light),
+                &[foreground],
+                legible,
+            )
         };
         // Word-level highlights only carry short spans, so 3:1 is enough.
         let emphasis = |hue, dark, light| {
-            fit(background, hue, strength(dark, light), foreground, 3.0)
-        };
-        let text = |index, minimum| {
-            fit(foreground, base(index), 100, background, minimum)
+            fit(background, hue, strength(dark, light), &[foreground], 3.0)
         };
 
-        // Code stays readable on the real background, comments included.
+        let add = surface(base(GREEN), 26, 22);
+        let delete = surface(base(RED), 18, 12);
+        // Code stays readable on changed rows too, comments included.
+        let text = |index, minimum| {
+            let rows = [background, add, delete];
+            fit(foreground, base(index), 100, &rows, minimum)
+        };
+
         let mut syntax = *scheme;
         for index in std::iter::once(COMMENT).chain(RED..=0xF) {
             syntax.base[index] = hex(text(index, 3.0));
@@ -114,11 +124,17 @@ impl Theme {
             mode,
             syntax,
             background: Color::Reset,
-            add: surface(base(GREEN), 26, 22),
-            delete: surface(base(RED), 18, 12),
+            add,
+            delete,
             add_emphasis: emphasis(base(GREEN), 45, 40),
             delete_emphasis: emphasis(base(RED), 35, 25),
-            cursor: fit(background, base(SELECTION), 100, foreground, legible),
+            cursor: fit(
+                background,
+                base(SELECTION),
+                100,
+                &[foreground],
+                legible,
+            ),
             selection: surface(base(BLUE), 28, 32),
             hunk: surface(base(BLUE), 10, 12),
             search: surface(base(YELLOW), 25, 30),
@@ -167,15 +183,21 @@ const fn luma(hex: u32) -> u32 {
     (hex >> 16 & 0xff) * 299 + (hex >> 8 & 0xff) * 587 + (hex & 0xff) * 114
 }
 
-// Backs the blend off until the result stays legible against `against`.
+// Backs the blend off until the result stays legible on every surface.
 fn fit(
     from: Color,
     to: Color,
     mut percent: u16,
-    against: Color,
+    surfaces: &[Color],
     minimum: f64,
 ) -> Color {
-    while percent > 0 && contrast(mix(from, to, percent), against) < minimum {
+    let is_legible = |color| {
+        surfaces
+            .iter()
+            .all(|&surface| contrast(color, surface) >= minimum)
+    };
+
+    while percent > 0 && !is_legible(mix(from, to, percent)) {
         percent -= 1;
     }
 

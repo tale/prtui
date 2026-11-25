@@ -8,6 +8,7 @@ description: Repository selection, providers, authentication, and terminal theme
 ```text
 prtui [OPTIONS] [NUMBER]
 prtui diff [--theme THEME]
+prtui themes [--json]
 ```
 
 Without a number, prtui opens the request picker. Inside a repository it uses the
@@ -62,7 +63,8 @@ prtui --theme catppuccin-mocha
 prtui diff --theme light:catppuccin-latte,dark:catppuccin-mocha
 ```
 
-Browse the bundled schemes on the [Themes](/themes) page.
+Run `prtui themes` to list the bundled schemes, or browse them on the
+[Themes](/themes) page.
 
 ## Troubleshooting
 

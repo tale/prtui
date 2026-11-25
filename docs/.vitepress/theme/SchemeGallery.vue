@@ -13,7 +13,7 @@ const preview: { background?: string; isHunk?: boolean; tokens: Token[] }[] = [
   { background: "hunk", isHunk: true, tokens: [["@@ -12,3 +12,4 @@", "muted"]] },
   {
     tokens: [
-      ["  12   12   ", "comment"],
+      ["  12   12   ", "dim"],
       ["fn", "magenta"],
       [" "],
       ["greet", "blue"],
@@ -27,7 +27,7 @@ const preview: { background?: string; isHunk?: boolean; tokens: Token[] }[] = [
   {
     background: "delete",
     tokens: [
-      ["  13       -", "comment"],
+      ["  13       -", "dim"],
       ["    "],
       ["println!", "cyan"],
       ["("],
@@ -41,12 +41,12 @@ const preview: { background?: string; isHunk?: boolean; tokens: Token[] }[] = [
   },
   {
     background: "add",
-    tokens: [["       13  +", "comment"], ["    "], ["// Greets politely", "comment"]],
+    tokens: [["       13  +", "dim"], ["    "], ["// Greets politely", "comment"]],
   },
   {
     background: "add",
     tokens: [
-      ["       14  +", "comment"],
+      ["       14  +", "dim"],
       ["    "],
       ["println!", "cyan"],
       ["("],
@@ -58,14 +58,14 @@ const preview: { background?: string; isHunk?: boolean; tokens: Token[] }[] = [
       [");"],
     ],
   },
-  { tokens: [["  14   15   ", "comment"], ["}"]] },
+  { tokens: [["  14   15   ", "dim"], ["}"]] },
 ];
 
 const shown = computed(() => {
   const needle = query.value.trim().toLowerCase();
   return schemes.filter(
     (scheme) =>
-      (variant.value === "all" || scheme.variant === variant.value) &&
+      (variant.value === "all" || scheme.mode === variant.value) &&
       (scheme.slug.includes(needle) || scheme.name.toLowerCase().includes(needle)),
   );
 });
