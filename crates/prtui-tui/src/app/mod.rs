@@ -25,7 +25,7 @@ use crate::expand::{self, Gap, Place, Reveal};
 use crate::layout::rows::ThreadState;
 use crate::layout::{Content, Layout};
 use crate::overview::{self, FoldState};
-use crate::renderer::{Segment, Theme};
+use crate::renderer::{Scheme, Segment, Theme};
 use crate::vim::Cursor;
 use action::Action;
 use draft::{Anchor, Attachment, Draft, Sync};
@@ -489,7 +489,7 @@ impl App {
         app.runtime.loading.meta_ready();
         app.set_files(files);
         app.blobs = blobs;
-        app.runtime.effects.push(Effect::HighlightAll);
+        app.runtime.effects.push(Effect::Highlight);
         app
     }
 
@@ -614,7 +614,7 @@ impl App {
                         if is_refreshing && !self.is_status_alarming() {
                             self.runtime.status = "diff refreshed".into();
                         }
-                        self.runtime.effects.push(Effect::HighlightAll);
+                        self.runtime.effects.push(Effect::Highlight);
                     }
                     Err(error) if is_refreshing => {
                         self.runtime.status =
@@ -775,7 +775,7 @@ impl App {
 
         self.theme = theme;
         self.highlights.clear();
-        self.runtime.effects.push(Effect::HighlightAll);
+        self.runtime.effects.push(Effect::Highlight);
         true
     }
 
@@ -981,8 +981,43 @@ impl App {
         self.current_file().map_or(0, |f| f.lines.len())
     }
 
-    pub fn set_highlight(&mut self, path: Arc<str>, styled: Highlight) {
-        self.highlights.insert(path, styled);
+    /// Files still waiting for colors, the open one first.
+    pub fn uncolored(&self) -> Vec<Arc<ChangedFile>> {
+        let mut files: Vec<_> = self
+            .shown_files()
+            .iter()
+            .filter(|file| !self.highlights.contains_key(&file.path))
+            .cloned()
+            .collect();
+
+        let open = files
+            .iter()
+            .position(|file| Some(&*file.path) == self.current_path());
+        if let Some(open) = open {
+            files[..=open].rotate_right(1);
+        }
+
+        files
+    }
+
+    /// Keeps colors made for the patch and scheme on screen now, and says
+    /// whether they belong to the open file.
+    pub fn set_highlight(
+        &mut self,
+        file: &Arc<ChangedFile>,
+        scheme: Scheme,
+        styled: Highlight,
+    ) -> bool {
+        let is_shown = self
+            .shown_files()
+            .iter()
+            .any(|shown| Arc::ptr_eq(shown, file));
+        if !is_shown || scheme != self.theme.syntax {
+            return false;
+        }
+
+        self.highlights.insert(file.path.clone(), styled);
+        self.current_path() == Some(&*file.path)
     }
 
     /// The runs of the open file its patch left out, in the order they read.
@@ -1249,7 +1284,7 @@ impl App {
         // Colors are held per line and drafts are anchored by line number, so
         // both are stale from the reveal downward.
         self.highlights.remove(path);
-        self.runtime.effects.push(Effect::Highlight(path.clone()));
+        self.runtime.effects.push(Effect::Highlight);
         self.reanchor_drafts();
 
         format!("expanded {count} lines")

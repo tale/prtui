@@ -516,7 +516,7 @@ async fn event_loop<P: Provider>(
                     terminal::copy(terminal, &url)
                         .context("copying to the clipboard")?;
                 }
-                Effect::HighlightAll | Effect::Highlight(_) => unreachable!(),
+                Effect::Highlight => unreachable!(),
             }
             Ok(())
         },
@@ -555,21 +555,8 @@ async fn viewer_loop(
     while !app.should_quit() {
         for effect in app.take_effects() {
             match effect {
-                Effect::HighlightAll => {
-                    let view = app.view();
-                    highlighter.all(
-                        view.files,
-                        view.selected_file,
-                        view.theme().syntax,
-                    );
-                }
-                Effect::Highlight(path) => {
-                    let view = app.view();
-                    if let Some(file) =
-                        view.files.iter().find(|file| file.path == path)
-                    {
-                        highlighter.one(file, view.theme().syntax);
-                    }
+                Effect::Highlight => {
+                    highlighter.queue(app.uncolored(), app.theme().syntax);
                 }
                 effect => execute(effect, &tx, terminal)?,
             }
@@ -591,20 +578,11 @@ async fn viewer_loop(
                 };
 
                 let affects_display = match message {
-                    // A result colored under the previous palette is dropped:
-                    // the pass that replaces it is already running.
-                    Message::Highlight(output)
-                        if output.scheme != app.theme().syntax
-                            || !highlighter.accepts(&output) =>
-                    {
-                        false
-                    }
-                    Message::Highlight(output) => {
-                        let is_open =
-                            app.current_path() == Some(&*output.path);
-                        app.set_highlight(output.path, output.styled);
-                        is_open
-                    }
+                    Message::Highlight(output) => app.set_highlight(
+                        &output.file,
+                        output.scheme,
+                        output.styled,
+                    ),
                     Message::App(message) => app.receive(message),
                 };
 

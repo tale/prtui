@@ -305,15 +305,12 @@ fn paragraphs(count: usize, label: &str) -> String {
 /// Colors the open file the way the background thread does, since that is now
 /// the only path into the highlight store.
 fn highlight(app: &mut App) {
-    let file = &app.view().files[app.view().selected_file];
-    let styled = prtui_tui::renderer::highlight_file(
-        &file.path,
-        &file.lines,
-        &app.theme().syntax,
-    );
-    let path = file.path.clone();
+    let file = app.view().files[app.view().selected_file].clone();
+    let scheme = app.theme().syntax;
+    let styled =
+        prtui_tui::renderer::highlight_file(&file.path, &file.lines, &scheme);
 
-    app.set_highlight(path, styled);
+    app.set_highlight(&file, scheme, styled);
 }
 
 /// The fixture's threads in wire order. The app files them by path, so a test
@@ -405,15 +402,8 @@ fn opening_a_gap_fetches_the_file_and_then_reveals_it() {
     assert!(draw(&app).contains("head line 107"));
 
     // The patch grew, so the colors held for it no longer describe it.
-    let recolored: Vec<_> = app
-        .take_effects()
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Highlight(path) => Some(path),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(recolored, [path]);
+    assert!(app.take_effects().contains(&Effect::Highlight));
+    assert_eq!(app.uncolored()[0].path, path);
 
     // The file is kept, so the next gap opens without another round trip. The
     // trailing one has no header, so the last line of the patch names it.
@@ -1181,22 +1171,23 @@ fn light_mode_uses_light_diff_and_syntax_palettes() {
 #[test]
 fn highlights_are_addressed_by_path_not_position() {
     let mut app = load();
-    let open = app.current_file().unwrap().path.clone();
+    let scheme = app.theme().syntax;
+    let open = app.view().files[app.view().selected_file].clone();
     let other = app
         .view()
         .files
         .iter()
-        .map(|file| file.path.clone())
-        .find(|path| path != &open)
-        .unwrap();
+        .find(|file| file.path != open.path)
+        .unwrap()
+        .clone();
 
-    app.set_highlight(other, vec![Vec::new()]);
+    assert!(!app.set_highlight(&other, scheme, vec![Vec::new()]));
     assert!(
         app.open().unwrap().segments(0).is_none(),
         "those are another file's colors"
     );
 
-    app.set_highlight(open, vec![Vec::new()]);
+    assert!(app.set_highlight(&open, scheme, vec![Vec::new()]));
     assert!(app.open().unwrap().segments(0).is_some());
 
     // The same path can come back carrying a different patch, so a reload
@@ -1204,6 +1195,42 @@ fn highlights_are_addressed_by_path_not_position() {
     let files = app.view().files.to_vec();
     app.set_files(files);
     assert!(app.open().unwrap().segments(0).is_none());
+}
+
+#[test]
+fn colors_made_for_another_patch_or_scheme_are_dropped() {
+    let mut app = load();
+    let open = app.view().files[app.view().selected_file].clone();
+    let scheme = app.theme().syntax;
+
+    let other_scheme = Theme::light().syntax;
+    assert!(!app.set_highlight(&open, other_scheme, vec![Vec::new()]));
+
+    let replaced = Arc::new((*open).clone());
+    assert!(!app.set_highlight(&replaced, scheme, vec![Vec::new()]));
+    assert!(app.open().unwrap().segments(0).is_none());
+}
+
+#[test]
+fn the_open_file_is_colored_before_the_rest() {
+    let paths = |app: &App| -> Vec<Arc<str>> {
+        app.uncolored()
+            .iter()
+            .map(|file| file.path.clone())
+            .collect()
+    };
+
+    let mut app = load();
+    let first = app.view().files[app.view().selected_file].clone();
+    let scheme = app.theme().syntax;
+    app.set_highlight(&first, scheme, vec![Vec::new()]);
+    app.take_effects();
+
+    press(&mut app, "]");
+    let opened = app.current_file().unwrap().path.clone();
+    assert!(app.take_effects().contains(&Effect::Highlight));
+    assert_eq!(paths(&app)[0], opened);
+    assert!(!paths(&app).contains(&first.path));
 }
 
 #[test]
@@ -2429,10 +2456,7 @@ fn local_diff_renders_without_review_actions() {
     );
     assert!(!app.is_loading());
     assert!(app.view().pr.is_none());
-    assert!(matches!(
-        app.take_effects().as_slice(),
-        [Effect::HighlightAll]
-    ));
+    assert!(matches!(app.take_effects().as_slice(), [Effect::Highlight]));
     app.start();
     let layout = layout_of(&app);
     for action in [
@@ -2461,7 +2485,7 @@ fn local_diff_renders_without_review_actions() {
     assert!(
         app.take_effects()
             .iter()
-            .all(|effect| matches!(effect, Effect::Highlight(_)))
+            .all(|effect| matches!(effect, Effect::Highlight))
     );
     let reference = app.keymap().reference();
     assert!(!reference.iter().any(|entry| matches!(

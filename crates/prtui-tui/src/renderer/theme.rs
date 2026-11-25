@@ -8,8 +8,7 @@ pub enum ThemeMode {
     Light,
 }
 
-/// One coherent palette for the whole renderer. Code is colored from
-/// `syntax`; the rest covers diff state and lightweight UI.
+/// One palette for the whole renderer, with code colored from `syntax`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub mode: ThemeMode,
