@@ -1,4 +1,3 @@
-// Base16 schemes from schemes.conf, keyed by slug.
 pub(super) const SCHEMES: &[(&str, &str)] =
     include!(concat!(env!("OUT_DIR"), "/schemes.rs"));
 

@@ -1,246 +1,119 @@
-//! One coalescing syntax worker for the review session.
-//!
-//! Highlighting is CPU-bound and cannot be cancelled once syntect is inside a
-//! line. Keeping one worker bounds that cost; generations make the result of
-//! the one task already running harmless when its file or palette changes.
+//! Colors files in the background before they are opened. Syntect cannot be
+//! interrupted inside a file, so one worker bounds the cost.
 
 use crate::app::Highlight;
 use crate::renderer::{self, Scheme};
 use prtui_core::ChangedFile;
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+/// Colors for a file, with the patch and scheme they were made from.
 pub struct Output {
-    pub generation: u64,
+    pub file: Arc<ChangedFile>,
     pub scheme: Scheme,
-    pub path: Arc<str>,
     pub styled: Highlight,
 }
 
+#[derive(Clone)]
 struct Task {
-    generation: u64,
-    scheme: Scheme,
     file: Arc<ChangedFile>,
+    scheme: Scheme,
 }
 
-#[derive(Default)]
-struct Generations {
-    next: u64,
-    current: HashMap<Arc<str>, u64>,
-}
-
-impl Generations {
-    fn retire_all(&mut self) {
-        self.current.clear();
-    }
-
-    fn advance(&mut self, path: Arc<str>) -> u64 {
-        self.next = self.next.wrapping_add(1);
-        self.current.insert(path, self.next);
-        self.next
-    }
-
-    fn is_current(&self, path: &str, generation: u64) -> bool {
-        self.current.get(path) == Some(&generation)
+impl Task {
+    fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.file, &other.file) && self.scheme == other.scheme
     }
 }
 
 #[derive(Default)]
 struct Queue {
     tasks: VecDeque<Task>,
+    running: Option<Task>,
     is_closed: bool,
 }
 
 #[derive(Default)]
-struct Pending {
+struct Shared {
     queue: Mutex<Queue>,
     ready: Condvar,
 }
 
-impl Pending {
-    fn replace(&self, tasks: impl IntoIterator<Item = Task>) {
-        let mut pending = lock(&self.queue);
-        pending.tasks.clear();
-        pending.tasks.extend(tasks);
-        drop(pending);
-        self.ready.notify_one();
-    }
-
-    fn prioritize(&self, task: Task) {
-        let mut pending = lock(&self.queue);
-        pending
-            .tasks
-            .retain(|held| held.file.path != task.file.path);
-        pending.tasks.push_front(task);
-        drop(pending);
-        self.ready.notify_one();
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn take(&self) -> Option<Task> {
-        let mut pending = lock(&self.queue);
+        let mut queue = self.lock();
+        queue.running = None;
+
         loop {
-            if let Some(task) = pending.tasks.pop_front() {
+            if let Some(task) = queue.tasks.pop_front() {
+                queue.running = Some(task.clone());
                 return Some(task);
             }
-            if pending.is_closed {
+            if queue.is_closed {
                 return None;
             }
-            pending = self
+            queue = self
                 .ready
-                .wait(pending)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .wait(queue)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
-
-    fn close(&self) {
-        let mut pending = lock(&self.queue);
-        pending.tasks.clear();
-        pending.is_closed = true;
-        drop(pending);
-        self.ready.notify_one();
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub struct Highlighter {
-    generations: Arc<Mutex<Generations>>,
-    pending: Arc<Pending>,
+    shared: Arc<Shared>,
 }
 
 impl Highlighter {
     pub fn new(publish: impl Fn(Output) + Send + 'static) -> Self {
-        let generations = Arc::new(Mutex::new(Generations::default()));
-        let pending = Arc::new(Pending::default());
-        let worker_generations = generations.clone();
-        let worker_pending = pending.clone();
+        let shared = Arc::new(Shared::default());
+        let worker = shared.clone();
 
         std::thread::spawn(move || {
-            while let Some(task) = worker_pending.take() {
-                if !lock(&worker_generations)
-                    .is_current(&task.file.path, task.generation)
-                {
-                    continue;
-                }
-
-                let styled = renderer::highlight_file(
-                    &task.file.path,
-                    &task.file.lines,
-                    &task.scheme,
-                );
-                if !lock(&worker_generations)
-                    .is_current(&task.file.path, task.generation)
-                {
-                    continue;
-                }
-
+            while let Some(Task { file, scheme }) = worker.take() {
+                let styled =
+                    renderer::highlight_file(&file.path, &file.lines, &scheme);
                 publish(Output {
-                    generation: task.generation,
-                    scheme: task.scheme,
-                    path: task.file.path.clone(),
+                    file,
+                    scheme,
                     styled,
                 });
             }
         });
 
-        Self {
-            generations,
-            pending,
-        }
+        Self { shared }
     }
 
-    /// Replaces every queued pass. The file on screen leads so its first paint
-    /// does not wait behind work the reader cannot see yet.
-    pub fn all(
-        &self,
-        files: &[Arc<ChangedFile>],
-        first: usize,
-        scheme: Scheme,
-    ) {
-        let order = highlight_order(files.len(), first);
-        let mut generations = lock(&self.generations);
-        generations.retire_all();
-        let tasks: Vec<Task> = order
-            .map(|index| {
-                let file = files[index].clone();
-                Task {
-                    generation: generations.advance(file.path.clone()),
-                    scheme,
-                    file,
-                }
+    /// Colors these files in order, replacing whatever was waiting. The file
+    /// being colored right now is left to finish rather than started again.
+    pub fn queue(&self, files: Vec<Arc<ChangedFile>>, scheme: Scheme) {
+        let mut queue = self.shared.lock();
+        let running = queue.running.clone();
+
+        queue.tasks = files
+            .into_iter()
+            .map(|file| Task { file, scheme })
+            .filter(|task| {
+                !running.as_ref().is_some_and(|run| run.is_same(task))
             })
             .collect();
-        drop(generations);
 
-        self.pending.replace(tasks);
-    }
-
-    /// Recolors a file whose patch changed, superseding any older queued pass
-    /// for the same path without allowing work to grow without bound.
-    pub fn one(&self, file: &Arc<ChangedFile>, scheme: Scheme) {
-        let generation = lock(&self.generations).advance(file.path.clone());
-
-        self.pending.prioritize(Task {
-            generation,
-            scheme,
-            file: file.clone(),
-        });
-    }
-
-    pub fn accepts(&self, output: &Output) -> bool {
-        lock(&self.generations).is_current(&output.path, output.generation)
+        drop(queue);
+        self.shared.ready.notify_one();
     }
 }
 
 impl Drop for Highlighter {
     fn drop(&mut self) {
-        self.pending.close();
-    }
-}
+        let mut queue = self.shared.lock();
+        queue.tasks.clear();
+        queue.is_closed = true;
 
-/// The file being read first, then everything else in order.
-fn highlight_order(count: usize, first: usize) -> impl Iterator<Item = usize> {
-    std::iter::once(first)
-        .filter(move |index| *index < count)
-        .chain((0..count).filter(move |index| *index != first))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_open_file_is_colored_before_the_rest() {
-        assert_eq!(highlight_order(4, 2).collect::<Vec<_>>(), [2, 0, 1, 3]);
-        assert_eq!(highlight_order(3, 0).collect::<Vec<_>>(), [0, 1, 2]);
-        assert!(highlight_order(0, 0).next().is_none());
-    }
-
-    #[test]
-    fn only_the_latest_generation_for_a_path_is_current() {
-        let path: Arc<str> = "src/main.rs".into();
-        let mut generations = Generations::default();
-        let old = generations.advance(path.clone());
-        let new = generations.advance(path.clone());
-
-        assert!(!generations.is_current(&path, old));
-        assert!(generations.is_current(&path, new));
-    }
-
-    #[test]
-    fn a_new_batch_retires_paths_it_no_longer_contains() {
-        let old: Arc<str> = "old.rs".into();
-        let new: Arc<str> = "new.rs".into();
-        let mut generations = Generations::default();
-        let old_generation = generations.advance(old.clone());
-
-        generations.retire_all();
-        generations.advance(new);
-
-        assert!(!generations.is_current(&old, old_generation));
+        drop(queue);
+        self.shared.ready.notify_one();
     }
 }

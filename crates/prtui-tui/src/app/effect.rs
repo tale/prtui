@@ -28,8 +28,7 @@ pub enum Effect {
     },
     ProbeOutage,
     Request(Request),
-    HighlightAll,
-    Highlight(Arc<str>),
+    Highlight,
     Errand(Errand),
 }
 

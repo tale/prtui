@@ -310,8 +310,6 @@ impl App {
             })
             .unwrap_or(0);
         self.set_selected_file(index, true);
-
-        self.runtime.effects.push(Effect::HighlightAll);
     }
 }
 

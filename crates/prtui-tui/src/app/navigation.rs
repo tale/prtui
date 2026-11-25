@@ -1,7 +1,7 @@
 //! Cursor, pane, file, and conversation navigation.
 
 use super::action::Motion;
-use super::{App, Card, Draft, Mode, Pane};
+use super::{App, Card, Draft, Effect, Mode, Pane};
 use crate::layout::rows::Rows;
 use crate::layout::tree::Row as TreeNode;
 use crate::layout::{Layout, rows};
@@ -192,6 +192,8 @@ impl App {
         if leave_transient_mode {
             self.navigation.mode = Mode::Normal;
         }
+
+        self.runtime.effects.push(Effect::Highlight);
     }
 
     pub(super) fn travel(&mut self, motion: Motion, layout: &Layout) {
