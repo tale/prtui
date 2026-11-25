@@ -16,6 +16,13 @@ impl Scheme {
             .and_then(|(_, text)| Self::parse(text))
     }
 
+    /// Every bundled scheme with its slug.
+    pub fn bundled() -> impl Iterator<Item = (&'static str, Self)> {
+        SCHEMES
+            .iter()
+            .filter_map(|(slug, text)| Some((*slug, Self::parse(text)?)))
+    }
+
     /// Reads the palette out of a Base16 scheme file.
     pub fn parse(text: &str) -> Option<Self> {
         let mut base = [None; 16];
