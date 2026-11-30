@@ -1,5 +1,7 @@
 use super::Scheme;
+use super::scheme::slot_color;
 use prtui_core::{DiffLine, LineKind};
+use ratatui::style::Color as TermColor;
 use similar::{ChangeTag, TextDiff};
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -14,7 +16,7 @@ use syntect::parsing::{SyntaxReference, SyntaxSet};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
     pub range: Range<usize>,
-    pub color: (u8, u8, u8),
+    pub color: TermColor,
     pub is_emphasis: bool,
 }
 
@@ -50,13 +52,24 @@ impl Assets {
 
 static ASSETS: OnceLock<Assets> = OnceLock::new();
 
-const fn syntax_color(rgb: u32) -> Color {
+// syntect has no terminal colors, so the slot's kind rides in alpha.
+const fn syntax_color(slot: u32) -> Color {
+    let [kind, r, g, b] = slot.to_be_bytes();
     Color {
-        r: ((rgb >> 16) & 0xff) as u8,
-        g: ((rgb >> 8) & 0xff) as u8,
-        b: (rgb & 0xff) as u8,
-        a: 255,
+        r,
+        g,
+        b,
+        a: 255 - kind,
     }
+}
+
+const fn segment_color(color: Color) -> TermColor {
+    slot_color(u32::from_be_bytes([
+        255 - color.a,
+        color.r,
+        color.g,
+        color.b,
+    ]))
 }
 
 fn theme_item(scopes: &str, rgb: u32) -> ThemeItem {
@@ -313,7 +326,7 @@ fn push_segment(segments: &mut Vec<Segment>, segment: Segment) {
 fn split_region(
     segments: &mut Vec<Segment>,
     region: Range<usize>,
-    color: (u8, u8, u8),
+    color: TermColor,
     emphasis: &[Range<usize>],
     emphasis_index: &mut usize,
 ) {
@@ -360,7 +373,7 @@ pub fn highlight_file(
     let assets = assets();
     let syntax = assets.syntax_for(path, lines);
     let syntax_theme = &syntax_theme(scheme);
-    let fallback = syntax_color(scheme.foreground());
+    let fallback = slot_color(scheme.foreground());
 
     // Each side keeps parser state independently. A hunk boundary resets both:
     // omitted source between hunks cannot safely carry lexical state forward.
@@ -386,7 +399,7 @@ pub fn highlight_file(
                 new_side = HighlightLines::new(syntax, syntax_theme);
                 return vec![Segment {
                     range: 0..line.text.len(),
-                    color: (fallback.r, fallback.g, fallback.b),
+                    color: fallback,
                     is_emphasis: false,
                 }];
             }
@@ -413,7 +426,7 @@ pub fn highlight_file(
             let Ok(regions) = regions else {
                 return vec![Segment {
                     range: 0..line.text.len(),
-                    color: (fallback.r, fallback.g, fallback.b),
+                    color: fallback,
                     is_emphasis: false,
                 }];
             };
@@ -430,15 +443,10 @@ pub fn highlight_file(
                     continue;
                 }
 
-                let color = (
-                    style.foreground.r,
-                    style.foreground.g,
-                    style.foreground.b,
-                );
                 split_region(
                     &mut segments,
                     cursor..cursor + len,
-                    color,
+                    segment_color(style.foreground),
                     changed,
                     &mut emphasis_index,
                 );
@@ -453,6 +461,7 @@ pub fn highlight_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::{Schemes, Theme};
 
     #[test]
     fn byte_ranges_stay_on_utf8_boundaries() {
@@ -549,5 +558,33 @@ mod tests {
         );
         assert_eq!(highlighted[0].len(), 1);
         assert_eq!(highlighted[0][0].range, 0..MAX_HIGHLIGHT_BYTES + 1);
+    }
+
+    #[test]
+    fn ansi_colors_code_with_the_terminal_palette() {
+        let text = "def greet(): pass  # hi".to_string();
+        let lines = vec![DiffLine {
+            kind: LineKind::Context,
+            text: text.clone(),
+            old_line: Some(1),
+            new_line: Some(1),
+        }];
+
+        let ansi = Schemes::parse("ansi").unwrap();
+        let theme = Theme::new(ansi, Some(0x002b36));
+        let highlighted = highlight_file("greet.py", &lines, &theme.syntax);
+        let color_of = |word: &str| {
+            let start = text.find(word).unwrap();
+            highlighted[0]
+                .iter()
+                .find(|segment| segment.range.contains(&start))
+                .unwrap()
+                .color
+        };
+
+        assert_eq!(color_of("def"), TermColor::Indexed(5));
+        assert_eq!(color_of("greet"), TermColor::Indexed(4));
+        assert!(matches!(color_of("# hi"), TermColor::Rgb(..)));
+        assert_eq!(color_of("()"), TermColor::Reset);
     }
 }

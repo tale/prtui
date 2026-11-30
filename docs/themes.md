@@ -27,6 +27,13 @@ To follow the terminal between light and dark, give one scheme for each:
 prtui --theme light:catppuccin-latte,dark:catppuccin-mocha
 ```
 
+To color code with the terminal's own palette, use `ansi`. The interface and
+diff rows keep the `auto` colors:
+
+```sh
+prtui --theme ansi
+```
+
 Names ignore case. prtui adjusts code colors that sit too close to the background
 or the diff rows, and the previews below show those adjusted colors.
 
