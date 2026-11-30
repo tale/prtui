@@ -1158,7 +1158,10 @@ fn light_mode_uses_light_diff_and_syntax_palettes() {
         .segments(added)
         .unwrap()
         .iter()
-        .map(|segment| segment.color)
+        .map(|segment| match segment.color {
+            ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
+            color => panic!("schemes color code in RGB: {color:?}"),
+        })
         .collect::<Vec<_>>();
     assert!(
         colors.iter().all(|&color| brightness(color) < 600),

@@ -51,7 +51,20 @@ const LUMA_MAX: u32 = 255_000;
 impl Theme {
     /// Picks the scheme for the terminal background and blends against it.
     /// Without a detected background the dark scheme stands on its own.
+    /// ANSI colors code from the terminal palette over the GitHub pair.
     pub fn new(schemes: Schemes, background: Option<u32>) -> Self {
+        if schemes.dark == Scheme::ANSI {
+            let github = Self::new(Schemes::github(), background);
+            let mut syntax = Scheme::ANSI;
+            // Bright black is the background in some palettes, like Solarized.
+            syntax.base[COMMENT] = github.syntax.base[COMMENT];
+            return Self {
+                syntax,
+                code: Color::Reset,
+                ..github
+            };
+        }
+
         let Some(background) = background else {
             return Self::from_scheme(&schemes.dark, schemes.dark.background());
         };

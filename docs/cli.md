@@ -55,8 +55,9 @@ that cache. If a saved provider is wrong, remove its entry to detect it again.
 ## Appearance
 
 prtui reads the terminal background and follows it as it changes. The default
-`auto` theme uses GitHub's light or dark colors to match. Pass a scheme name, or
-one scheme for each background:
+`auto` theme uses GitHub's light or dark colors to match, and `ansi` colors code
+with the terminal's own palette. Pass a scheme name, or one scheme for each
+background:
 
 ```sh
 prtui --theme catppuccin-mocha

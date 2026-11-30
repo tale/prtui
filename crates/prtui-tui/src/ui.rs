@@ -586,11 +586,7 @@ fn code_line<'a>(
                 .iter()
                 .map(|segment| Piece {
                     range: segment.range.clone(),
-                    color: Color::Rgb(
-                        segment.color.0,
-                        segment.color.1,
-                        segment.color.2,
-                    ),
+                    color: segment.color,
                     is_emphasis: segment.is_emphasis,
                     is_match: false,
                 })

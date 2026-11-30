@@ -47,7 +47,7 @@ struct Args {
     #[arg(long, value_enum)]
     provider: Option<ProviderChoice>,
 
-    /// Color theme: auto, a bundled scheme, or light:NAME,dark:NAME
+    /// Color theme: auto, ansi, a bundled scheme, or light:NAME,dark:NAME
     #[arg(long, global = true, default_value = "auto", value_parser = parse_theme)]
     theme: Schemes,
 }

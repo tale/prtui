@@ -1,13 +1,42 @@
+use ratatui::style::Color;
+
 pub(super) const SCHEMES: &[(&str, &str)] =
     include!(concat!(env!("OUT_DIR"), "/schemes.rs"));
 
-/// A Base16 scheme: sixteen slots from `base00` to `base0F`.
+/// A Base16 color scheme represented as 16 RGB colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scheme {
     pub base: [u32; 16],
 }
 
+/// Anytime a slot is above 24 bits, it actually references a terminal color.
+/// Meaning to use the terminal palette rather than an RGB value.
+const INDEXED: u32 = 1 << 24;
+const DEFAULT: u32 = 2 << 24;
+
 impl Scheme {
+    /// The ANSI scheme is the terminal's colors made available to us
+    pub const ANSI: Self = Self {
+        base: [
+            DEFAULT,
+            DEFAULT,
+            DEFAULT,
+            INDEXED | 8,
+            DEFAULT,
+            DEFAULT,
+            DEFAULT,
+            DEFAULT,
+            INDEXED | 1,
+            INDEXED | 3,
+            INDEXED | 3,
+            INDEXED | 2,
+            INDEXED | 6,
+            INDEXED | 4,
+            INDEXED | 5,
+            INDEXED | 1,
+        ],
+    };
+
     /// Finds a bundled scheme by slug, ignoring case.
     pub fn named(slug: &str) -> Option<Self> {
         SCHEMES
@@ -58,6 +87,15 @@ impl Scheme {
     }
 }
 
+/// Turns a slot into a terminal color.
+pub const fn slot_color(slot: u32) -> Color {
+    match slot >> 24 {
+        1 => Color::Indexed((slot & 0xff) as u8),
+        2 => Color::Reset,
+        _ => Color::Rgb((slot >> 16) as u8, (slot >> 8) as u8, slot as u8),
+    }
+}
+
 /// The schemes to use on light and dark terminal backgrounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Schemes {
@@ -74,10 +112,17 @@ impl Schemes {
         }
     }
 
-    /// Reads `auto`, one scheme, or Ghostty's `light:NAME,dark:NAME`.
+    /// Reads `auto`, `ansi`, one scheme, or Ghostty's `light:NAME,dark:NAME`.
     pub fn parse(value: &str) -> Option<Self> {
         if value == "auto" {
             return Some(Self::github());
+        }
+
+        if value == "ansi" {
+            return Some(Self {
+                light: Scheme::ANSI,
+                dark: Scheme::ANSI,
+            });
         }
 
         if !value.contains(',') {
