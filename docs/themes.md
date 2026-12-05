@@ -15,6 +15,9 @@ and switches when the background changes.
 
 ## Choose a theme
 
+Run `prtui themes` to preview every scheme in your terminal. Press Enter to print
+the `--theme` flag for the selected one.
+
 Pass a scheme name to `--theme` to use it on any background:
 
 ```sh

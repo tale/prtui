@@ -56,7 +56,7 @@ struct Args {
 enum Command {
     /// View staged, unstaged, and untracked local changes
     Diff,
-    /// List the bundled color schemes
+    /// Preview the bundled color schemes
     Themes {
         /// Print the colors each scheme renders with as JSON
         #[arg(long)]
@@ -323,8 +323,7 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     if let Some(Command::Themes { json }) = args.command {
-        themes::print(json);
-        return Ok(());
+        return themes::run(json).await;
     }
 
     if matches!(args.command, Some(Command::Diff)) {
@@ -459,7 +458,7 @@ async fn event_loop<P: Provider>(
         terminal,
         events,
         theme,
-        schemes,
+        |_| schemes,
         app,
         exit,
         move |effect, tx, terminal| {
@@ -540,7 +539,7 @@ async fn viewer_loop(
     terminal: &mut terminal::AppTerminal,
     events: &mut EventStream,
     theme: &mut Theme,
-    schemes: Schemes,
+    schemes: impl Fn(&App) -> Schemes,
     mut app: App,
     mut exit: ReviewExit,
     mut execute: impl FnMut(
@@ -617,6 +616,8 @@ async fn viewer_loop(
                             }
 
                             input.dispatch_key(&mut app, key, &layout);
+                            let background = app.theme().terminal_background;
+                            app.set_theme(Theme::new(schemes(&app), background));
                             is_dirty = true;
                         }
                     }
@@ -633,7 +634,7 @@ async fn viewer_loop(
                     Event::Osc(_) => {
                         if let Some(background) =
                             terminal::background_color(&event)
-                            && app.set_theme(Theme::new(schemes, Some(background)))
+                            && app.set_theme(Theme::new(schemes(&app), Some(background)))
                         {
                             is_dirty = true;
                         }

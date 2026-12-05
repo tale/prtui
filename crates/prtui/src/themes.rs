@@ -1,43 +1,132 @@
-use prtui_tui::renderer::{Scheme, Theme, ThemeMode};
+use anyhow::Result;
+use prtui_core::{ChangedFile, LineKind, parse_patch};
+use prtui_tui::app::App;
+use prtui_tui::app::keymap::Keymap;
+use prtui_tui::renderer::{Scheme, Schemes, Theme, ThemeMode};
+use prtui_tui::terminal;
 use ratatui::style::Color;
 use serde_json::{Value, json};
-use std::fmt::Write as _;
-use std::io::IsTerminal;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
-pub fn print(is_json: bool) {
-    let themes: Vec<_> = Scheme::bundled()
-        .map(|(slug, scheme)| {
-            (
-                slug,
-                scheme,
-                Theme::from_scheme(&scheme, scheme.background()),
-            )
-        })
-        .collect();
+use crate::{AppMessage, Effect, Message, ReviewExit, viewer_loop};
 
-    if !is_json {
-        let width = themes.iter().map(|(slug, ..)| slug.len()).max();
-        let width = width.unwrap_or_default();
-        let is_terminal = std::io::stdout().is_terminal();
+const SAMPLE: &[&str] = &[
+    " #!/usr/bin/env python3",
+    " import sys",
+    " ",
+    "-def greet(name):",
+    "-    print(\"Hi \" + name)",
+    "+def greet(name: str) -> None:",
+    "+    print(f\"Hello, {name}!\")",
+    " ",
+    " ",
+    " if __name__ == \"__main__\":",
+    "-    greet(sys.argv[1])",
+    "+    # Greet everyone named on the command line",
+    "+    for name in sys.argv[1:]:",
+    "+        greet(name)",
+];
 
-        for (slug, scheme, theme) in &themes {
-            let mode = mode(theme);
-            if is_terminal {
-                println!("{slug:<width$}  {mode:<5}  {}", stripe(scheme));
-            } else {
-                println!("{slug:<width$}  {mode}");
-            }
-        }
-        return;
+pub async fn run(is_json: bool) -> Result<()> {
+    if is_json {
+        print_json();
+        return Ok(());
     }
 
-    let list = themes
-        .iter()
-        .map(|(slug, scheme, theme)| {
+    preview().await
+}
+
+// Each scheme is a file in the tree, showing the same sample diff.
+async fn preview() -> Result<()> {
+    let background = terminal::detect_background();
+    let terminal_mode = Theme::new(Schemes::github(), background).mode;
+
+    let mut files: Vec<ChangedFile> = Scheme::bundled()
+        .map(|(slug, scheme)| {
+            let mode = mode_of(&scheme);
+            let note = if mode == terminal_mode {
+                String::new()
+            } else {
+                format!(" made for {} terminals", name(mode))
+            };
+            sample(format!("{}/{slug}", name(mode)), &note)
+        })
+        .collect();
+    files.push(sample("ansi".into(), " your terminal's own colors"));
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let chosen = RefCell::new(String::new());
+    let schemes = |app: &App| {
+        let slug = app.current_path().and_then(|path| path.rsplit('/').next());
+        let Some((slug, schemes)) =
+            slug.and_then(|slug| Some((slug, Schemes::parse(slug)?)))
+        else {
+            return Schemes::github();
+        };
+
+        slug.clone_into(&mut chosen.borrow_mut());
+        schemes
+    };
+
+    let mut app = App::local(
+        Theme::new(Schemes::github(), background),
+        "themes".into(),
+        files.clone(),
+        HashMap::new(),
+        HashMap::new(),
+    );
+    app.set_keymap(Keymap::preview());
+    app.set_theme(Theme::new(schemes(&app), background));
+    let mut theme = app.theme();
+
+    terminal::scope(async |terminal, events| {
+        viewer_loop(
+            terminal,
+            events,
+            &mut theme,
+            schemes,
+            app,
+            ReviewExit::Process,
+            |effect, tx, _| {
+                if effect == Effect::FetchFiles {
+                    let files = Ok(files.clone());
+                    let _ = tx.send(Message::App(AppMessage::Files(files)));
+                }
+                Ok(())
+            },
+        )
+        .await
+    })
+    .await?;
+
+    println!("--theme {}", chosen.borrow());
+    Ok(())
+}
+
+fn sample(path: String, note: &str) -> ChangedFile {
+    let lines =
+        parse_patch(&format!("@@ -1,9 +1,11 @@{note}\n{}", SAMPLE.join("\n")));
+    let count = |kind| lines.iter().filter(|line| line.kind == kind).count();
+
+    ChangedFile {
+        path: path.into(),
+        previous_path: None,
+        status: "modified".into(),
+        additions: count(LineKind::Added) as u32,
+        deletions: count(LineKind::Removed) as u32,
+        lines,
+    }
+}
+
+fn print_json() {
+    let list = Scheme::bundled()
+        .map(|(slug, scheme)| {
+            let theme = Theme::from_scheme(&scheme, scheme.background());
             let syntax = |index: usize| hex(theme.syntax.base[index]);
             json!({
                 "slug": slug,
-                "mode": mode(theme),
+                "mode": name(theme.mode),
                 "colors": {
                     "background": hex(scheme.background()),
                     "foreground": rgb(theme.code),
@@ -64,19 +153,12 @@ pub fn print(is_json: bool) {
     println!("{}", Value::Array(list));
 }
 
-// The sixteen slots as truecolor blocks, base00 first.
-fn stripe(scheme: &Scheme) -> String {
-    let mut stripe = String::new();
-    for color in scheme.base {
-        let (r, g, b) = (color >> 16, color >> 8 & 0xff, color & 0xff);
-        let _ = write!(stripe, "\x1b[48;2;{r};{g};{b}m  ");
-    }
-
-    stripe + "\x1b[0m"
+fn mode_of(scheme: &Scheme) -> ThemeMode {
+    Theme::from_scheme(scheme, scheme.background()).mode
 }
 
-const fn mode(theme: &Theme) -> &'static str {
-    match theme.mode {
+const fn name(mode: ThemeMode) -> &'static str {
+    match mode {
         ThemeMode::Dark => "dark",
         ThemeMode::Light => "light",
     }
