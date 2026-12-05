@@ -1370,6 +1370,10 @@ impl App {
             // The cursor starts on the theme in use, or on `auto` when that is
             // a pair the list lacks, so there is nothing to preview yet.
             Action::OpenThemes => return self.open_themes(layout),
+            Action::SetTheme(schemes) => {
+                let background = self.theme.terminal_background;
+                self.set_theme(Theme::new(schemes, background));
+            }
             Action::PickTheme => self.pick_theme(),
             Action::CloseOverlay if self.navigation.mode == Mode::Themes => {
                 self.cancel_themes();

@@ -1483,6 +1483,20 @@ fn the_theme_list_opens_without_switching_and_finds_by_name() {
     assert_eq!(app.theme().schemes, zenburn, "typing a find previews");
 }
 
+/// Naming the theme skips the list: it switches at once and stays.
+#[test]
+fn a_theme_named_on_the_command_line_switches_to_it() {
+    let mut app = load();
+    let mut input = InputRouter::default();
+
+    press(&mut app, ":colo zenburn");
+    send(&mut input, &mut app, KeyCode::Enter.into());
+
+    let zenburn = Schemes::parse("zenburn").unwrap();
+    assert_eq!(app.theme().schemes, zenburn);
+    assert_eq!(app.view().mode, Mode::Normal);
+}
+
 #[test]
 fn filtering_narrows_the_tree_and_survives_commit() {
     let mut app = load();

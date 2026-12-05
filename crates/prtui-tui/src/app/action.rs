@@ -1,4 +1,5 @@
 use crate::expand::Reveal;
+use crate::renderer::Schemes;
 
 pub use super::editor::Edit;
 pub use crate::vim::Motion;
@@ -92,6 +93,8 @@ pub enum Action {
     /// keep the theme under the cursor.
     OpenThemes,
     PickTheme,
+    /// Switch straight to a theme named on the `:` line.
+    SetTheme(Schemes),
 
     /// Hand the pull request to the browser, or put a link on the clipboard:
     /// to what the cursor is on, or to the pull request itself.

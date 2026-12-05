@@ -1,5 +1,6 @@
 use super::action::{Action, Motion};
 use super::command::{self, Count};
+use crate::renderer::Schemes;
 
 /// The short spellings Vim trained everyone to type. Anything else is looked
 /// up in the command table under its own name, so `:next-comment` works
@@ -25,7 +26,8 @@ const ALIASES: &[(&str, &str)] = &[
 /// Resolves a `:` line into the action it names.
 ///
 /// A bare number is a line to jump to. Anything else is a command, which is
-/// the same vocabulary the keys are bound to.
+/// the same vocabulary the keys are bound to. Only `theme` takes an argument,
+/// the name of the theme to switch to.
 pub fn parse(line: &str) -> Result<Option<Action>, String> {
     let text = line.trim();
     if text.is_empty() {
@@ -43,19 +45,33 @@ pub fn parse(line: &str) -> Result<Option<Action>, String> {
         return Ok(Some(Action::Move(Motion::Line(number))));
     }
 
+    let (word, argument) = text
+        .split_once(char::is_whitespace)
+        .map_or((text, ""), |(word, rest)| (word, rest.trim()));
+
     // Vim's `!` forces a command past unsaved changes. Nothing here is
     // unsaved, so `:e!` and `:q!` mean what they do without it.
-    let bare = text.strip_suffix('!').unwrap_or(text);
+    let bare = word.strip_suffix('!').unwrap_or(word);
     let name = ALIASES
         .iter()
         .find(|(alias, _)| *alias == bare)
         .map_or(bare, |(_, name)| name);
 
     let Some(command) = command::find(name) else {
-        return Err(format!("not a command: {text}"));
+        return Err(format!("not a command: {word}"));
     };
 
-    Ok(Some((command.build)(Count::default())))
+    if argument.is_empty() {
+        return Ok(Some((command.build)(Count::default())));
+    }
+
+    if command.name != "theme" {
+        return Err(format!("{word} takes no argument"));
+    }
+
+    Schemes::parse(argument)
+        .map(|schemes| Some(Action::SetTheme(schemes)))
+        .ok_or_else(|| format!("not a theme: {argument}"))
 }
 
 #[cfg(test)]
@@ -92,6 +108,16 @@ mod tests {
         assert_eq!(run("q!"), Ok(Some(Action::Quit)));
         assert_eq!(run("refresh!"), Ok(Some(Action::Refresh)));
         assert_eq!(run("nope!"), Err("not a command: nope!".to_owned()));
+    }
+
+    #[test]
+    fn a_theme_can_be_named_on_the_line() {
+        let nord = Schemes::parse("nord").unwrap();
+
+        assert_eq!(run("colo nord"), Ok(Some(Action::SetTheme(nord))));
+        assert_eq!(run("theme  nord "), Ok(Some(Action::SetTheme(nord))));
+        assert_eq!(run("colo nope"), Err("not a theme: nope".to_owned()));
+        assert_eq!(run("e nord"), Err("e takes no argument".to_owned()));
     }
 
     #[test]

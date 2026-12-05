@@ -21,6 +21,8 @@ selected one.
 
 Anywhere in prtui, `:theme` opens the same list and recolors what is on screen. `Enter`
 keeps the theme until prtui exits, and `Esc` goes back to the one you had.
+`:theme NAME` or `:colo NAME` switches straight to a theme, taking any value
+`--theme` accepts.
 
 Pass a scheme name to `--theme` to use it on any background:
 

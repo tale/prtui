@@ -483,7 +483,8 @@ impl Selector {
                         | Action::Quit
                         | Action::OpenInBrowser
                         | Action::YankPullRequest
-                        | Action::OpenThemes),
+                        | Action::OpenThemes
+                        | Action::SetTheme(_)),
                     )) => {
                         return self.apply(&action, metrics);
                     }
@@ -495,6 +496,7 @@ impl Selector {
                 }
             }
             Action::OpenThemes => self.open_themes(metrics),
+            Action::SetTheme(schemes) => return Some(Effect::Theme(*schemes)),
             Action::Move(motion) if self.themes.is_some() => {
                 let themes = self.themes.as_mut()?;
                 let len = choices().len();

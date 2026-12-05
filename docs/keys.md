@@ -82,6 +82,7 @@ Press `:`, type a command, then `Enter`. `Esc` cancels. `↑` / `↓` recall com
 | `:w` / `:submit`  | Open the review form               |
 | `:h` / `:help`    | Open the key reference             |
 | `:theme`          | Preview and switch the color theme |
+| `:colo github`    | Switch to a theme by name          |
 | `:o` / `:open`    | Open the pull request in a browser |
 | `:y` / `:yank`    | Copy a permalink                   |
 | `:q` / `:quit`    | Leave the review                   |
