@@ -1,4 +1,4 @@
-use super::action::{Action, Edit, Motion};
+use super::action::{Action, Edit, Motion, Threads};
 use crate::expand::{self, Reveal};
 
 /// The count typed ahead of a command, and what it means to the kinds of
@@ -132,13 +132,25 @@ pub const COMMANDS: &[Command] = &[
         name: "next-comment",
         group: "jump",
         summary: "the next open thread",
-        build: |count| Action::NextComment(count.times()),
+        build: |count| Action::NextComment(count.times(), Threads::Open),
     },
     Command {
         name: "prev-comment",
         group: "jump",
         summary: "the previous one",
-        build: |count| Action::PrevComment(count.times()),
+        build: |count| Action::PrevComment(count.times(), Threads::Open),
+    },
+    Command {
+        name: "next-any-comment",
+        group: "jump",
+        summary: "the next thread, resolved or outdated too",
+        build: |count| Action::NextComment(count.times(), Threads::All),
+    },
+    Command {
+        name: "prev-any-comment",
+        group: "jump",
+        summary: "the previous one",
+        build: |count| Action::PrevComment(count.times(), Threads::All),
     },
     Command {
         name: "find",

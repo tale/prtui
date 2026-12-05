@@ -1,5 +1,5 @@
 use prtui_github::{parse_files, parse_meta};
-use prtui_tui::app::action::{Action, Motion};
+use prtui_tui::app::action::{Action, Motion, Threads};
 use prtui_tui::app::draft::{Parent, Side, Sync};
 use prtui_tui::app::editor::CommentEditor;
 use prtui_tui::app::effect::{Effect, Message as AppMessage};
@@ -1638,6 +1638,27 @@ fn comment_jump_wraps_round_to_the_first() {
     assert_eq!(app.view().status, "comment 2/2 · wrapped to the bottom");
 }
 
+/// `}` passes over a settled thread. `:cn!` stops on it, and counts it.
+#[test]
+fn comment_jump_reaches_settled_threads_when_asked() {
+    let mut app = load();
+    let top = layout_of(&app).files.files().next().unwrap();
+    let mut threads = threads_in_file(&app, top, 2);
+    threads[0].is_resolved = true;
+    replace_threads(&mut app, threads);
+
+    select_file(&mut app, top);
+    move_to(&mut app, 0);
+    press(&mut app, "}");
+    assert_eq!(focused_thread(&app), Some(&*format!("thread-{top}-1")));
+    assert_eq!(app.view().status, "comment 1/1");
+
+    move_to(&mut app, 0);
+    act(&mut app, &Action::NextComment(1, Threads::All));
+    assert_eq!(focused_thread(&app), Some(&*format!("thread-{top}-0")));
+    assert_eq!(app.view().status, "comment 1/2");
+}
+
 /// With nothing anywhere to jump to, the key still has to say why the reader
 /// did not move.
 #[test]
@@ -2981,7 +3002,7 @@ fn jumping_between_comments_stops_on_drafts() {
     move_to(&mut app, 0);
     act(&mut app, &Action::LeaveThread);
 
-    act(&mut app, &Action::NextComment(1));
+    act(&mut app, &Action::NextComment(1, Threads::Open));
     assert_eq!(app.view().focused_card.cloned(), Some(card));
 }
 

@@ -1,6 +1,6 @@
 //! Cursor, pane, file, and conversation navigation.
 
-use super::action::Motion;
+use super::action::{Motion, Threads};
 use super::{App, Card, Draft, Effect, Mode, Pane};
 use crate::layout::rows::Rows;
 use crate::layout::tree::Row as TreeNode;
@@ -445,19 +445,21 @@ impl App {
         &mut self,
         direction: isize,
         count: usize,
+        threads: Threads,
         layout: &Layout,
     ) {
         let mut has_wrapped = false;
 
         for _ in 0..count {
-            match self.jump_comment_once(direction, layout) {
+            match self.jump_comment_once(direction, threads, layout) {
                 Some(wrapped) => has_wrapped |= wrapped,
                 None => break,
             }
         }
 
         // Nothing was landed on, and the jump has already said so.
-        let Some((position, total)) = self.comment_position(layout) else {
+        let Some((position, total)) = self.comment_position(threads, layout)
+        else {
             return;
         };
 
@@ -471,13 +473,17 @@ impl App {
 
     /// Where the focused stop falls among every stop in the review, counted
     /// in tree order from 1.
-    fn comment_position(&self, layout: &Layout) -> Option<(usize, usize)> {
+    fn comment_position(
+        &self,
+        threads: Threads,
+        layout: &Layout,
+    ) -> Option<(usize, usize)> {
         let focused = self.navigation.focused_card.as_ref()?;
         let mut position = None;
         let mut total = 0;
 
         for index in layout.files.files() {
-            let stops = self.comment_stops(index);
+            let stops = self.comment_stops(index, threads);
             if index == self.navigation.selected_file {
                 position = stops
                     .iter()
@@ -495,9 +501,10 @@ impl App {
     fn jump_comment_once(
         &mut self,
         direction: isize,
+        threads: Threads,
         layout: &Layout,
     ) -> Option<bool> {
-        if let Some((row, card)) = self.comment_stop_here(direction) {
+        if let Some((row, card)) = self.comment_stop_here(direction, threads) {
             self.land_on(row, Some(card), layout);
             return Some(false);
         }
@@ -506,7 +513,7 @@ impl App {
         let from = layout.files.file_position(self.navigation.selected_file);
 
         if let Some((index, row, card)) =
-            self.comment_stop_elsewhere(direction, layout)
+            self.comment_stop_elsewhere(direction, threads, layout)
         {
             let to = layout.files.file_position(index);
             self.set_selected_file(index, false);
@@ -517,7 +524,7 @@ impl App {
 
         // All the way round the ring and back into the file it started in: the
         // last conversation in a review still steps to the first.
-        let stops = self.comment_stops(self.navigation.selected_file);
+        let stops = self.comment_stops(self.navigation.selected_file, threads);
         let Some((row, card)) = if is_forwards {
             stops.first()
         } else {
@@ -555,29 +562,33 @@ impl App {
     /// The subset of cards that `}` and `{` stop at. Jumps cross files, so
     /// this anchors a file the layout has not laid out.
     ///
-    /// A settled conversation is not what a review is being read for, so
-    /// resolved and outdated threads are skipped. Every draft is a stop: an
-    /// unsent remark is the one thing still waiting on the reader.
-    fn comment_stops(&self, index: usize) -> Vec<(usize, Card)> {
+    /// Every draft is a stop: an unsent remark is the one thing still waiting
+    /// on the reader.
+    fn comment_stops(
+        &self,
+        index: usize,
+        threads: Threads,
+    ) -> Vec<(usize, Card)> {
         let Some(file) = self.shown_files().get(index) else {
             return Vec::new();
         };
-        let threads = self
+        let reviews = self
             .shown_threads()
             .get(&file.path)
             .map_or(&[][..], Vec::as_slice);
         let drafts = self.drafts_for(&file.path);
 
-        rows::stops_for(file, threads, &drafts)
+        rows::stops_for(file, reviews, &drafts)
             .into_iter()
             .filter(|stop| {
-                stop.card.thread().is_none_or(|id| {
-                    threads.iter().any(|thread| {
-                        thread.id == *id
-                            && !thread.is_resolved
-                            && !thread.is_outdated
+                threads == Threads::All
+                    || stop.card.thread().is_none_or(|id| {
+                        reviews.iter().any(|review| {
+                            review.id == *id
+                                && !review.is_resolved
+                                && !review.is_outdated
+                        })
                     })
-                })
             })
             .map(|stop| (stop.source, stop.card))
             .collect()
@@ -595,8 +606,12 @@ impl App {
 
     /// A focused card that is not itself a stop (resolved or outdated) falls
     /// back to the cursor row, so the jump still moves in the right direction.
-    fn comment_stop_here(&self, direction: isize) -> Option<(usize, Card)> {
-        let stops = self.comment_stops(self.navigation.selected_file);
+    fn comment_stop_here(
+        &self,
+        direction: isize,
+        threads: Threads,
+    ) -> Option<(usize, Card)> {
+        let stops = self.comment_stops(self.navigation.selected_file, threads);
         let current =
             self.navigation.focused_card.as_ref().and_then(|focused| {
                 stops.iter().position(|(_, card)| card == focused)
@@ -622,11 +637,13 @@ impl App {
     fn comment_stop_elsewhere(
         &self,
         direction: isize,
+        threads: Threads,
         layout: &Layout,
     ) -> Option<(usize, usize, Card)> {
         self.comment_stop_in(
             self.file_ring(direction, layout).into_iter(),
             direction > 0,
+            threads,
         )
     }
 
@@ -634,9 +651,10 @@ impl App {
         &self,
         mut files: impl Iterator<Item = usize>,
         forwards: bool,
+        threads: Threads,
     ) -> Option<(usize, usize, Card)> {
         files.find_map(|index| {
-            let stops = self.comment_stops(index);
+            let stops = self.comment_stops(index, threads);
             let stop = if forwards {
                 stops.first()
             } else {

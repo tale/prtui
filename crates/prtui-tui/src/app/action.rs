@@ -17,10 +17,10 @@ pub enum Action {
     /// one, so a count prefix means the same thing wherever it is typed.
     NextFile(usize),
     PrevFile(usize),
-    /// Jump to the next/previous unresolved thread, crossing into the
-    /// following file with comments once the current one runs out.
-    NextComment(usize),
-    PrevComment(usize),
+    /// Jump to the next/previous thread, crossing into the following file
+    /// with comments once the current one runs out.
+    NextComment(usize, Threads),
+    PrevComment(usize, Threads),
     TogglePane,
     ToggleTree,
     Activate,
@@ -105,14 +105,23 @@ pub enum Action {
     Quit,
 }
 
+/// Which threads a comment jump stops at. Drafts are stops either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Threads {
+    /// Skip resolved and outdated threads, which are not what a review is
+    /// being read for.
+    Open,
+    All,
+}
+
 impl Action {
     /// Whether the action writes against the pull request's own diff, which a
     /// diff of some of its commits cannot be addressed in.
     pub const fn is_review_write(&self) -> bool {
         matches!(
             self,
-            Self::NextComment(_)
-                | Self::PrevComment(_)
+            Self::NextComment(..)
+                | Self::PrevComment(..)
                 | Self::StartComment
                 | Self::StartFileComment
                 | Self::EditDraft
@@ -125,8 +134,8 @@ impl Action {
     pub const fn is_local(&self) -> bool {
         !matches!(
             self,
-            Self::NextComment(_)
-                | Self::PrevComment(_)
+            Self::NextComment(..)
+                | Self::PrevComment(..)
                 | Self::StartComment
                 | Self::StartFileComment
                 | Self::CommitComment

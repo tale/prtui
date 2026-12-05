@@ -1408,11 +1408,11 @@ impl App {
             Action::PrevMatch(count) => self.jump_match(-1, count, layout),
             Action::NextFile(count) => self.step_file(1, count, layout),
             Action::PrevFile(count) => self.step_file(-1, count, layout),
-            Action::NextComment(count) => {
-                self.jump_comment(1, count, layout);
+            Action::NextComment(count, threads) => {
+                self.jump_comment(1, count, threads, layout);
             }
-            Action::PrevComment(count) => {
-                self.jump_comment(-1, count, layout);
+            Action::PrevComment(count, threads) => {
+                self.jump_comment(-1, count, threads, layout);
             }
             Action::Move(motion) => self.travel(motion, layout),
 

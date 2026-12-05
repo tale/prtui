@@ -79,6 +79,7 @@ Press `:`, type a command, then `Enter`. `Esc` cancels. `↑` / `↓` recall com
 | `:tree`           | Show or hide the file tree         |
 | `:42` / `:$`      | Jump to line 42 / the last line    |
 | `:cn` / `:cp`     | Next / previous open thread        |
+| `:cn!` / `:cp!`   | Same, resolved and outdated too    |
 | `:bn` / `:bp`     | Next / previous file               |
 | `:noh`            | Clear the search or filter         |
 | `:w` / `:submit`  | Open the review form               |

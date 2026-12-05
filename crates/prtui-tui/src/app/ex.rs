@@ -23,6 +23,12 @@ const ALIASES: &[(&str, &str)] = &[
     ("nohlsearch", "clear-find"),
     // Vim's quickfix list steps through problems, and its buffer list through
     // files. Here those are the open threads and the changed files.
+    ("cn!", "next-any-comment"),
+    ("cnext!", "next-any-comment"),
+    ("cp!", "prev-any-comment"),
+    ("cprevious!", "prev-any-comment"),
+    ("cN!", "prev-any-comment"),
+    ("cNext!", "prev-any-comment"),
     ("cn", "next-comment"),
     ("cnext", "next-comment"),
     ("cp", "prev-comment"),
@@ -64,12 +70,16 @@ pub fn parse(line: &str) -> Result<Option<Action>, String> {
         .map_or((text, ""), |(word, rest)| (word, rest.trim()));
 
     // Vim's `!` forces a command past unsaved changes. Nothing here is
-    // unsaved, so `:e!` and `:q!` mean what they do without it.
+    // unsaved, so `:e!` and `:q!` mean what they do without it, unless the
+    // bang is an alias of its own.
     let bare = word.strip_suffix('!').unwrap_or(word);
-    let name = ALIASES
-        .iter()
-        .find(|(alias, _)| *alias == bare)
-        .map_or(bare, |(_, name)| name);
+    let alias = |text| {
+        ALIASES
+            .iter()
+            .find(|(alias, _)| *alias == text)
+            .map(|(_, name)| *name)
+    };
+    let name = alias(word).or_else(|| alias(bare)).unwrap_or(bare);
 
     let Some(command) = command::find(name) else {
         return Err(format!("not a command: {word}"));
@@ -91,6 +101,7 @@ pub fn parse(line: &str) -> Result<Option<Action>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::action::Threads;
 
     fn run(line: &str) -> Result<Option<Action>, String> {
         parse(line)
@@ -112,9 +123,13 @@ mod tests {
         assert_eq!(run("q"), Ok(Some(Action::Quit)));
         assert_eq!(run("w"), Ok(Some(Action::StartSubmit)));
         assert_eq!(run("submit"), Ok(Some(Action::StartSubmit)));
-        assert_eq!(run("next-comment"), Ok(Some(Action::NextComment(1))));
+        assert_eq!(
+            run("next-comment"),
+            Ok(Some(Action::NextComment(1, Threads::Open)))
+        );
         assert_eq!(run("tree"), Ok(Some(Action::ToggleTree)));
-        assert_eq!(run("cn"), Ok(Some(Action::NextComment(1))));
+        assert_eq!(run("cn"), Ok(Some(Action::NextComment(1, Threads::Open))));
+        assert_eq!(run("cn!"), Ok(Some(Action::NextComment(1, Threads::All))));
         assert_eq!(run("bp"), Ok(Some(Action::PrevFile(1))));
     }
 
