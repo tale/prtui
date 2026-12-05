@@ -1421,6 +1421,29 @@ fn escape_says_how_to_quit_rather_than_quitting() {
     assert!(app.should_quit());
 }
 
+/// A picker's Enter folds a folder rather than taking it, and only a file
+/// counts as an answer.
+#[test]
+fn picking_folds_folders_and_takes_files() {
+    let mut app = load();
+    focus_pane(&mut app, Pane::Files);
+    select_file(&mut app, 0);
+    act(&mut app, &Action::Pick);
+    assert!(app.is_picked() && app.should_quit());
+
+    let mut app = load();
+    focus_pane(&mut app, Pane::Files);
+    select_file(&mut app, 0);
+    act(&mut app, &Action::Move(Motion::Up(1)));
+    assert!(app.tree_directory().is_some());
+    act(&mut app, &Action::Pick);
+    assert_eq!(app.view().collapsed().len(), 1);
+    assert!(!app.is_picked() && !app.should_quit());
+
+    press(&mut app, "q");
+    assert!(!app.is_picked());
+}
+
 #[test]
 fn filtering_narrows_the_tree_and_survives_commit() {
     let mut app = load();

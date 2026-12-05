@@ -220,10 +220,10 @@ impl Keymap {
         keymap
     }
 
-    /// Local bindings, with Enter leaving like `q` does.
+    /// Local bindings, with Enter picking a file.
     pub fn preview() -> Self {
         let mut keymap = Self::local();
-        let enter = Self::from_table(&[("n", "<CR>", "quit")]);
+        let enter = Self::from_table(&[("n", "<CR>", "pick")]);
         keymap.bindings.splice(0..0, enter.bindings);
         keymap
     }
