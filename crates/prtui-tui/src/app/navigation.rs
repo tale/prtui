@@ -447,18 +447,59 @@ impl App {
         count: usize,
         layout: &Layout,
     ) {
+        let mut has_wrapped = false;
+
         for _ in 0..count {
-            if !self.jump_comment_once(direction, layout) {
-                return;
+            match self.jump_comment_once(direction, layout) {
+                Some(wrapped) => has_wrapped |= wrapped,
+                None => break,
             }
         }
+
+        // Nothing was landed on, and the jump has already said so.
+        let Some((position, total)) = self.comment_position(layout) else {
+            return;
+        };
+
+        let wrap = match (has_wrapped, direction > 0) {
+            (false, _) => "",
+            (true, true) => " · wrapped to the top",
+            (true, false) => " · wrapped to the bottom",
+        };
+        self.runtime.status = format!("comment {position}/{total}{wrap}");
     }
 
-    /// Returns whether there was a conversation left to land on.
-    fn jump_comment_once(&mut self, direction: isize, layout: &Layout) -> bool {
+    /// Where the focused stop falls among every stop in the review, counted
+    /// in tree order from 1.
+    fn comment_position(&self, layout: &Layout) -> Option<(usize, usize)> {
+        let focused = self.navigation.focused_card.as_ref()?;
+        let mut position = None;
+        let mut total = 0;
+
+        for index in layout.files.files() {
+            let stops = self.comment_stops(index);
+            if index == self.navigation.selected_file {
+                position = stops
+                    .iter()
+                    .position(|(_, card)| card == focused)
+                    .map(|found| total + found + 1);
+            }
+            total += stops.len();
+        }
+
+        Some((position?, total))
+    }
+
+    /// Returns whether the jump came back round, or nothing when there was no
+    /// conversation left to land on.
+    fn jump_comment_once(
+        &mut self,
+        direction: isize,
+        layout: &Layout,
+    ) -> Option<bool> {
         if let Some((row, card)) = self.comment_stop_here(direction) {
             self.land_on(row, Some(card), layout);
-            return true;
+            return Some(false);
         }
 
         let is_forwards = direction > 0;
@@ -471,10 +512,7 @@ impl App {
             self.set_selected_file(index, false);
             self.land_on(row, Some(card), layout);
 
-            if if is_forwards { to <= from } else { to >= from } {
-                self.note_wrap(is_forwards);
-            }
-            return true;
+            return Some(if is_forwards { to <= from } else { to >= from });
         }
 
         // All the way round the ring and back into the file it started in: the
@@ -487,12 +525,11 @@ impl App {
         }
         .cloned() else {
             self.runtime.status = "no more comments".into();
-            return false;
+            return None;
         };
 
         self.land_on(row, Some(card), layout);
-        self.note_wrap(is_forwards);
-        true
+        Some(true)
     }
 
     /// Puts the cursor on a diff row, optionally focusing one of its cards,

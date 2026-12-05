@@ -1604,7 +1604,8 @@ fn comment_jump_crosses_files_and_skips_resolved_threads() {
 }
 
 /// The conversations are a ring. Walking off the last one comes back to the
-/// first, so a review read from the middle never hides what is above it.
+/// first, so a review read from the middle never hides what is above it. Each
+/// landing says how far round the ring it is.
 #[test]
 fn comment_jump_wraps_round_to_the_first() {
     let mut app = load();
@@ -1620,17 +1621,21 @@ fn comment_jump_wraps_round_to_the_first() {
     let first = (app.view().selected_file, app.view().focused_card.cloned());
     assert_eq!(first.0, top);
     assert_eq!(focused_thread(&app), Some(&*format!("thread-{top}-0")));
+    assert_eq!(app.view().status, "comment 1/2");
 
     press(&mut app, "}");
     assert_eq!(app.view().selected_file, bottom);
-    assert_ne!(app.view().status, "wrapped to the top");
+    assert_eq!(app.view().status, "comment 2/2");
 
     press(&mut app, "}");
     assert_eq!(
         (app.view().selected_file, app.view().focused_card.cloned()),
         first
     );
-    assert_eq!(app.view().status, "wrapped to the top");
+    assert_eq!(app.view().status, "comment 1/2 · wrapped to the top");
+
+    press(&mut app, "{");
+    assert_eq!(app.view().status, "comment 2/2 · wrapped to the bottom");
 }
 
 /// With nothing anywhere to jump to, the key still has to say why the reader
