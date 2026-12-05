@@ -49,6 +49,7 @@ const KEYS: &[(&str, &str, &str)] = &[
     ("n", "/", "find"),
     ("n", "K", "overview"),
     ("no", "gx", "open"),
+    ("no", "gy", "yank-pull-request"),
     ("no", "<CR>", "activate"),
     ("n", "q", "quit"),
     ("n", "<Esc>", "escape"),
@@ -103,6 +104,8 @@ pub enum Effect {
     FetchOverview(u64, Arc<PullRequestTarget>),
     /// Open a pull request in the browser.
     Open(PullRequestTarget),
+    /// Put a pull request's link on the clipboard.
+    Copy(PullRequestTarget),
     /// Color the selector with these schemes.
     Theme(Schemes),
 }
@@ -479,6 +482,7 @@ impl Selector {
                         action @ (Action::Refresh
                         | Action::Quit
                         | Action::OpenInBrowser
+                        | Action::YankPullRequest
                         | Action::OpenThemes),
                     )) => {
                         return self.apply(&action, metrics);
@@ -572,6 +576,11 @@ impl Selector {
             Action::OpenInBrowser => {
                 let target = self.target()?;
                 return Some(Effect::Open(target));
+            }
+            Action::YankPullRequest => {
+                let target = self.target()?;
+                self.status = "yanked pull request link".into();
+                return Some(Effect::Copy(target));
             }
             Action::CloseOverlay => self.close_panel(),
             // The line starts empty each time: the list it narrows is right
@@ -2243,6 +2252,23 @@ mod tests {
         };
         assert_eq!(target.repo.slug(), "owner/repo");
         assert_eq!(target.number, 1);
+    }
+
+    #[test]
+    fn gy_copies_the_selected_pull_request() {
+        let mut selector = ready(many());
+
+        press(&mut selector, "3G");
+        press_key(&mut selector, KeyCode::Char('g'), Modifiers::NONE);
+        let effect = selector.press(
+            KeyEvent::new(KeyCode::Char('y'), Modifiers::NONE),
+            frame_metrics(&selector),
+        );
+
+        let Some(Effect::Copy(target)) = effect else {
+            panic!("gy did not produce a copy");
+        };
+        assert_eq!(target.number, 3);
     }
 
     #[test]

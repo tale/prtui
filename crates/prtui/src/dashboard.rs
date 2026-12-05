@@ -102,6 +102,13 @@ impl<P: Provider> Dashboard<P> {
                             let background = theme.terminal_background;
                             *theme = Theme::new(schemes, background);
                         }
+                        Some(Effect::Copy(target)) => {
+                            let url = self
+                                .provider
+                                .pull_request_url(&target.repo, target.number);
+                            terminal::copy(terminal, &url)
+                                .context("copying to the clipboard")?;
+                        }
                         effect => self.execute(effect),
                     }
                 }
@@ -146,7 +153,7 @@ impl<P: Provider> Dashboard<P> {
                     let _ = self.tx.send(Message::Failed(err.to_string()));
                 }
             }
-            Some(Effect::Theme(_)) => unreachable!(),
+            Some(Effect::Theme(_) | Effect::Copy(_)) => unreachable!(),
             None => {}
         }
     }

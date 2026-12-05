@@ -726,6 +726,19 @@ fn gx_opens_the_pull_request_wherever_the_cursor_is() {
     assert_eq!(errand(&mut app), pull);
 }
 
+/// `y` names what the cursor is on, so the pull request needs a chord of its
+/// own once the cursor is in a file.
+#[test]
+fn gy_copies_the_pull_request_wherever_the_cursor_is() {
+    let mut app = load();
+    park_on_code(&mut app);
+
+    press(&mut app, "gy");
+
+    assert_eq!(errand(&mut app), Errand::Copy(Link::PullRequest));
+    assert_eq!(app.view().status, "yanked pull request link");
+}
+
 /// A panel is a wall of text, and a wall of text you cannot search is a wall.
 #[test]
 fn the_reference_searches_and_steps_its_hits() {

@@ -1213,6 +1213,13 @@ impl App {
         }
     }
 
+    fn yank_pull_request(&mut self) {
+        self.runtime.status = "yanked pull request link".into();
+        self.runtime
+            .effects
+            .push(Effect::Errand(Errand::Copy(Link::PullRequest)));
+    }
+
     fn blob_loaded(
         &mut self,
         path: &Arc<str>,
@@ -1455,6 +1462,7 @@ impl App {
             }
             Action::OpenInBrowser => self.open_link(),
             Action::YankLink => self.yank_link(),
+            Action::YankPullRequest => self.yank_pull_request(),
             Action::StartCommandLine => self.start_command_line(),
             Action::RunCommandLine => self.run_command_line(layout),
             Action::CancelCommandLine => self.cancel_command_line(),

@@ -33,8 +33,9 @@ and `42G` jumps to line 42.
 | `E`     | Reveal all hidden lines in the file                  |
 | `K`     | Open description, review history, and discussion     |
 | `L`     | Select all changes, changes since review, or commits |
-| `gx`    | Open the current context in a browser                |
-| `y`     | Copy a permalink                                     |
+| `gx`    | Open the pull request in a browser                   |
+| `gy`    | Copy the pull request's link                         |
+| `y`     | Copy a permalink to the file, lines, or comment      |
 | `?`     | Open the key reference                               |
 | `Esc`   | Leave the thread, selection, search, or panel        |
 
@@ -72,18 +73,18 @@ move to its end and press `Enter` to apply it.
 
 Press `:`, type a command, then `Enter`. `Esc` cancels. `↑` / `↓` recall commands.
 
-| Command           | Action                                |
-| ----------------- | ------------------------------------- |
-| `:e` / `:refresh` | Reload the current data               |
-| `:tree`           | Show or hide the file tree            |
-| `:42` / `:$`      | Jump to line 42 / the last line       |
-| `:noh`            | Clear the search or filter            |
-| `:w` / `:submit`  | Open the review form                  |
-| `:h` / `:help`    | Open the key reference                |
-| `:theme`          | Preview and switch the color theme    |
-| `:o` / `:open`    | Open the current context in a browser |
-| `:y` / `:yank`    | Copy a permalink                      |
-| `:q` / `:quit`    | Leave the review                      |
+| Command           | Action                             |
+| ----------------- | ---------------------------------- |
+| `:e` / `:refresh` | Reload the current data            |
+| `:tree`           | Show or hide the file tree         |
+| `:42` / `:$`      | Jump to line 42 / the last line    |
+| `:noh`            | Clear the search or filter         |
+| `:w` / `:submit`  | Open the review form               |
+| `:h` / `:help`    | Open the key reference             |
+| `:theme`          | Preview and switch the color theme |
+| `:o` / `:open`    | Open the pull request in a browser |
+| `:y` / `:yank`    | Copy a permalink                   |
+| `:q` / `:quit`    | Leave the review                   |
 
 A trailing `!` is accepted and ignored, so `:e!` and `:q!` work as in Vim.
 Named actions also work as commands, for example `:next-file`, `:overview`,

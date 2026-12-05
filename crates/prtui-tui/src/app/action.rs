@@ -93,10 +93,11 @@ pub enum Action {
     OpenThemes,
     PickTheme,
 
-    /// Hand what the cursor is on to the browser, or put its link on the
-    /// clipboard.
+    /// Hand the pull request to the browser, or put a link on the clipboard:
+    /// to what the cursor is on, or to the pull request itself.
     OpenInBrowser,
     YankLink,
+    YankPullRequest,
 
     Quit,
 }
@@ -139,6 +140,7 @@ impl Action {
                 | Self::OpenCommits
                 | Self::OpenInBrowser
                 | Self::YankLink
+                | Self::YankPullRequest
         )
     }
 }

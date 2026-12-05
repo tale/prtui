@@ -339,6 +339,12 @@ pub const COMMANDS: &[Command] = &[
         build: |_| Action::YankLink,
     },
     Command {
+        name: "yank-pull-request",
+        group: "prtui",
+        summary: "copy the pull request's link",
+        build: |_| Action::YankPullRequest,
+    },
+    Command {
         name: "refresh",
         group: "prtui",
         summary: "refresh current data (:e)",

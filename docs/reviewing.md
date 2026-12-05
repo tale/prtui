@@ -53,8 +53,8 @@ Use `}` / `{` to jump to the next or previous open thread. `Enter` opens or
 collapses the thread under the cursor. Press `c` to reply, `R` to resolve or reopen
 it, and `Esc` to return focus to the code.
 
-`gx` opens the current context in your browser. `y` copies a permalink to the
-file, selected lines, or comment.
+`gx` opens the pull request in your browser and `gy` copies its link. `y` copies
+a permalink to the file, selected lines, or comment.
 
 ## Review specific commits
 
