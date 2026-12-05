@@ -21,6 +21,8 @@ pub enum Mode {
     Overview,
     /// Picking the commits the diff shows.
     Commits,
+    /// Choosing a color theme, which the app previews as the cursor moves.
+    Themes,
     /// Choosing a verdict and writing the summary that ships the review.
     Submit,
 }
@@ -39,6 +41,7 @@ impl Mode {
             'h' => Self::Help,
             'o' => Self::Overview,
             'l' => Self::Commits,
+            't' => Self::Themes,
             'r' => Self::Submit,
             _ => return None,
         })
@@ -53,13 +56,17 @@ impl Mode {
                 | Self::Help
                 | Self::Overview
                 | Self::Commits
+                | Self::Themes
         )
     }
 
     /// Whether the mode is reading a panel floating over the panes. All of
     /// them scroll one list and close, so the app moves them as one.
     pub const fn is_overlay(self) -> bool {
-        matches!(self, Self::Help | Self::Overview | Self::Commits)
+        matches!(
+            self,
+            Self::Help | Self::Overview | Self::Commits | Self::Themes
+        )
     }
 
     /// Whether the mode is editing a line of text of its own.
@@ -85,6 +92,7 @@ impl Mode {
             Self::Help => " HELP ",
             Self::Overview => " OVERVIEW ",
             Self::Commits => " COMMITS ",
+            Self::Themes => " THEMES ",
             Self::Submit => " SUBMIT ",
         }
     }

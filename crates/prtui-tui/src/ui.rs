@@ -119,7 +119,8 @@ fn draw_overlay(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
             .map(|(row, entry)| paint(row, help_line(entry, width, theme)))
             .collect(),
         Content::Overview(overview::Rows { lines, .. })
-        | Content::Commits(commits::Rows { lines, .. }) => lines
+        | Content::Commits(commits::Rows { lines, .. })
+        | Content::Themes(lines) => lines
             .iter()
             .enumerate()
             .skip(scroll)
@@ -217,6 +218,12 @@ fn help_line(line: &Reference, width: usize, theme: Theme) -> Line<'static> {
 fn draw_header(frame: &mut Frame, app: AppView<'_>, area: Rect) {
     let theme = app.theme();
     let spans = match app.pr {
+        None if app.is_picker() => vec![Span::styled(
+            " prtui themes",
+            Style::default()
+                .fg(theme.heading)
+                .add_modifier(Modifier::BOLD),
+        )],
         None if app.local_root().is_some() => vec![Span::styled(
             truncate(
                 &format!(
@@ -1078,7 +1085,7 @@ fn draw_composer(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
     draw_editor_body(frame, &composer.editor, inner, theme, None);
 }
 
-fn docked_block<'a>(title: String, color: Color) -> Block<'a> {
+pub(crate) fn docked_block<'a>(title: String, color: Color) -> Block<'a> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -1312,9 +1319,11 @@ pub fn mode_chip(mode: Mode, theme: Theme) -> Span<'static> {
         Mode::Filter => theme.purple,
         Mode::Search => theme.warning,
         Mode::CommandLine => theme.muted,
-        Mode::Help | Mode::Overview | Mode::Commits | Mode::Submit => {
-            theme.heading
-        }
+        Mode::Help
+        | Mode::Overview
+        | Mode::Commits
+        | Mode::Themes
+        | Mode::Submit => theme.heading,
     };
 
     Span::styled(
@@ -1368,6 +1377,7 @@ fn draw_bottom_bar(
         (Some(Mode::Overview), _) => " overview",
         (Some(Mode::Help), _) => " keys",
         (Some(Mode::Commits), _) => " commits",
+        (Some(Mode::Themes), _) => " themes",
         (_, Pane::Files) => " files",
         (_, Pane::Diff) => " diff",
     };
@@ -1523,7 +1533,7 @@ fn draw_bottom_bar(
         (Mode::Search, _) => {
             &[("↑↓", "step"), ("↵", "accept"), ("esc", "cancel")]
         }
-        (Mode::Help | Mode::Overview | Mode::Commits, _)
+        (Mode::Help | Mode::Overview | Mode::Commits | Mode::Themes, _)
             if app.search.is_some() =>
         {
             &[("n/N", "step"), ("/", "find"), ("esc", "close")]
@@ -1542,6 +1552,12 @@ fn draw_bottom_bar(
             ("esc", "close"),
         ],
         (Mode::Help, _) => &[("j/k", "move"), ("/", "find"), ("esc", "close")],
+        (Mode::Themes, _) => &[
+            ("j/k", "preview"),
+            ("/", "find"),
+            ("↵", "keep"),
+            ("esc", "cancel"),
+        ],
         (Mode::Commits, _) => &[
             ("j/k", "move"),
             ("v", "range"),

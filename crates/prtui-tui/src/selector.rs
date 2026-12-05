@@ -8,9 +8,9 @@ use crate::app::action::Action;
 use crate::app::keymap::{Keymap, Resolution};
 use crate::app::mode::Mode;
 use crate::app::search::Query;
-use crate::layout::{panel_area, panel_inner};
+use crate::layout::{panel_area, panel_inner, theme_panel_area, theme_rows};
 use crate::overview::{self, FoldState};
-use crate::renderer::Theme;
+use crate::renderer::{Schemes, Theme, choices};
 use crate::ui::{self, SPINNER};
 use crate::vim::Cursor;
 use prtui_core::{
@@ -59,7 +59,21 @@ const KEYS: &[(&str, &str, &str)] = &[
     ("f", "<Esc>", "cancel-filter"),
     ("f", "<Down>", "move-down"),
     ("f", "<Up>", "move-up"),
-    ("nof", "<C-c>", "quit"),
+    ("t", "j", "move-down"),
+    ("t", "k", "move-up"),
+    ("t", "<Down>", "move-down"),
+    ("t", "<Up>", "move-up"),
+    ("t", "<C-d>", "half-page-down"),
+    ("t", "<C-u>", "half-page-up"),
+    ("t", "gg", "goto-first-line"),
+    ("t", "G", "goto-last-line"),
+    ("t", "/", "find"),
+    ("t", "<CR>", "pick-theme"),
+    ("t", "q", "close-panel"),
+    ("t", "<Esc>", "close-panel"),
+    ("s", "<CR>", "accept-search"),
+    ("s", "<Esc>", "cancel-search"),
+    ("nofts", "<C-c>", "quit"),
 ];
 
 /// Rows of chrome the table spends before its first pull request: the header
@@ -89,6 +103,8 @@ pub enum Effect {
     FetchOverview(u64, Arc<PullRequestTarget>),
     /// Open a pull request in the browser.
     Open(PullRequestTarget),
+    /// Color the selector with these schemes.
+    Theme(Schemes),
 }
 
 /// What the selector has to paint. The listing is read on its own task, and a
@@ -132,6 +148,23 @@ struct Panel {
     folds: FoldState,
 }
 
+/// The list `:theme` opens, which recolors the selector as the cursor moves.
+struct ThemeList {
+    cursor: Cursor,
+    /// The theme in use when the list opened, which closing it restores.
+    origin: Schemes,
+    /// The `/` line, which jumps to the first theme it names.
+    query: String,
+    /// The row `/` was opened on, which cancelling puts back.
+    before_find: usize,
+}
+
+impl ThemeList {
+    fn selected(&self) -> Effect {
+        Effect::Theme(choices()[self.cursor.index].schemes)
+    }
+}
+
 enum PanelState {
     Loading,
     Ready(Box<PullRequestOverview>),
@@ -155,6 +188,7 @@ pub struct Selector {
     /// The row `/` was opened on, which cancelling puts back.
     snapshot: Option<usize>,
     panel: Option<Panel>,
+    themes: Option<ThemeList>,
     status: String,
     loading_frame: usize,
     is_done: bool,
@@ -183,6 +217,7 @@ impl Selector {
             visible: Vec::new(),
             snapshot: None,
             panel: None,
+            themes: None,
             status: String::new(),
             loading_frame: 0,
             is_done: false,
@@ -414,10 +449,7 @@ impl Selector {
         match self.keymap.resolve(self.mode, key) {
             Resolution::Action(action) => self.apply(&action, metrics),
             Resolution::Pending => None,
-            Resolution::Unbound => {
-                self.type_key(key, metrics.viewport);
-                None
-            }
+            Resolution::Unbound => self.type_key(key, metrics),
         }
     }
 
@@ -446,7 +478,8 @@ impl Selector {
                     Ok(Some(
                         action @ (Action::Refresh
                         | Action::Quit
-                        | Action::OpenInBrowser),
+                        | Action::OpenInBrowser
+                        | Action::OpenThemes),
                     )) => {
                         return self.apply(&action, metrics);
                     }
@@ -456,6 +489,40 @@ impl Selector {
                     }
                     Err(error) => self.status = format!("error: {error}"),
                 }
+            }
+            Action::OpenThemes => self.open_themes(metrics),
+            Action::Move(motion) if self.themes.is_some() => {
+                let themes = self.themes.as_mut()?;
+                let len = choices().len();
+                themes.cursor.apply(*motion, len, metrics.themes_viewport);
+                return Some(themes.selected());
+            }
+            Action::PickTheme => {
+                self.themes = None;
+                self.set_mode(Mode::Normal);
+            }
+            Action::CloseOverlay if self.themes.is_some() => {
+                let origin = self.themes.take()?.origin;
+                self.set_mode(Mode::Normal);
+                return Some(Effect::Theme(origin));
+            }
+            Action::StartFind if self.mode == Mode::Themes => {
+                let themes = self.themes.as_mut()?;
+                themes.query.clear();
+                themes.before_find = themes.cursor.index;
+                self.set_mode(Mode::Search);
+            }
+            Action::AcceptSearch => self.set_mode(Mode::Themes),
+            Action::CancelSearch => {
+                let themes = self.themes.as_mut()?;
+                let row = themes.before_find;
+                themes.cursor.jump(
+                    row,
+                    choices().len(),
+                    metrics.themes_viewport,
+                );
+                self.set_mode(Mode::Themes);
+                return self.themes.as_ref().map(ThemeList::selected);
             }
             Action::Move(motion) => {
                 match self.panel.as_mut() {
@@ -534,7 +601,11 @@ impl Selector {
         None
     }
 
-    fn type_key(&mut self, key: KeyEvent, viewport: usize) {
+    fn type_key(&mut self, key: KeyEvent, metrics: Metrics) -> Option<Effect> {
+        if self.mode == Mode::Search {
+            return self.find_theme(key, metrics.themes_viewport);
+        }
+
         if self.mode == Mode::CommandLine {
             match key.code {
                 KeyCode::Char(character)
@@ -547,11 +618,11 @@ impl Selector {
                 }
                 _ => {}
             }
-            return;
+            return None;
         }
 
         if self.mode != Mode::Filter {
-            return;
+            return None;
         }
 
         match key.code {
@@ -563,10 +634,53 @@ impl Selector {
             KeyCode::Backspace => {
                 self.filter.pop();
             }
-            _ => return,
+            _ => return None,
         }
 
-        self.sync_visible(viewport);
+        self.sync_visible(metrics.viewport);
+        None
+    }
+
+    fn open_themes(&mut self, metrics: Metrics) {
+        let current = metrics.theme.schemes;
+        let index = choices()
+            .iter()
+            .position(|choice| choice.schemes == current)
+            .unwrap_or(0);
+        let mut cursor = Cursor::default();
+        cursor.jump(index, choices().len(), metrics.themes_viewport);
+
+        self.panel = None;
+        self.themes = Some(ThemeList {
+            cursor,
+            origin: current,
+            query: String::new(),
+            before_find: index,
+        });
+        self.set_mode(Mode::Themes);
+    }
+
+    // Jumps as the query is typed, so the theme it lands on shows at once.
+    fn find_theme(&mut self, key: KeyEvent, viewport: usize) -> Option<Effect> {
+        let themes = self.themes.as_mut()?;
+        match key.code {
+            KeyCode::Char(character)
+                if !key.modifiers.contains(Modifiers::CONTROL) =>
+            {
+                themes.query.push(character);
+            }
+            KeyCode::Backspace => {
+                themes.query.pop();
+            }
+            _ => return None,
+        }
+
+        let query = themes.query.to_lowercase();
+        let found = choices()
+            .iter()
+            .position(|choice| choice.name.contains(&query))?;
+        themes.cursor.jump(found, choices().len(), viewport);
+        Some(themes.selected())
     }
 
     fn set_mode(&mut self, mode: Mode) {
@@ -727,6 +841,7 @@ fn row_text(item: &PullRequestListItem, scope: PullRequestListScope) -> String {
 pub struct Metrics {
     viewport: usize,
     width: usize,
+    themes_viewport: usize,
     theme: Theme,
 }
 
@@ -745,6 +860,7 @@ pub fn metrics(area: Rect, selector: &Selector, theme: Theme) -> Metrics {
     Metrics {
         viewport,
         width,
+        themes_viewport: panel_inner(theme_panel_area(body)).height.into(),
         theme,
     }
 }
@@ -796,6 +912,7 @@ pub fn draw(frame: &mut Frame, selector: &Selector, theme: Theme) {
                     theme,
                 ),
             );
+            draw_themes(frame, selector, area, theme);
             return;
         }
         Listing::Failed(failure) => {
@@ -808,6 +925,7 @@ pub fn draw(frame: &mut Frame, selector: &Selector, theme: Theme) {
                     Style::default().fg(theme.danger),
                 ),
             );
+            draw_themes(frame, selector, area, theme);
             return;
         }
     };
@@ -829,6 +947,7 @@ pub fn draw(frame: &mut Frame, selector: &Selector, theme: Theme) {
     }
 
     draw_panel(frame, selector, area, metrics, theme);
+    draw_themes(frame, selector, area, theme);
 }
 
 fn draw_table(
@@ -1117,6 +1236,40 @@ fn draw_panel(
     frame.render_widget(Paragraph::new(visible), inner);
 }
 
+fn draw_themes(
+    frame: &mut Frame,
+    selector: &Selector,
+    area: Rect,
+    theme: Theme,
+) {
+    let Some(themes) = selector.themes.as_ref() else {
+        return;
+    };
+
+    let outer = theme_panel_area(area);
+    let inner = panel_inner(outer);
+    let block = ui::docked_block(" themes ".to_owned(), theme.accent);
+    frame.render_widget(Clear, outer);
+    frame.render_widget(block, outer);
+
+    let width = inner.width as usize;
+    let visible: Vec<Line> = theme_rows(theme, inner.width)
+        .into_iter()
+        .enumerate()
+        .skip(themes.cursor.scroll)
+        .take(inner.height as usize)
+        .map(|(row, line)| {
+            if row == themes.cursor.index {
+                ui::cursor_line(line, width, theme)
+            } else {
+                line
+            }
+        })
+        .collect();
+
+    frame.render_widget(Paragraph::new(visible), inner);
+}
+
 /// The same bar the review surface wears, so the mode, the `/` line and the
 /// keys sit where the reader already looks for them.
 fn draw_status(
@@ -1140,6 +1293,13 @@ fn draw_status(
         spans.push(Span::styled("  /", bar.fg(theme.purple)));
         spans
             .push(Span::styled(selector.filter.clone(), bar.fg(theme.heading)));
+    }
+
+    if let Some(themes) = selector.themes.as_ref()
+        && selector.mode == Mode::Search
+    {
+        spans.push(Span::styled("  /", bar.fg(theme.warning)));
+        spans.push(Span::styled(themes.query.clone(), bar.fg(theme.heading)));
     }
 
     spans.push(Span::styled(
@@ -1184,7 +1344,7 @@ fn draw_status(
     );
 
     // The `/` line is typed on the bar, so the terminal cursor belongs there.
-    if selector.mode == Mode::Filter {
+    if matches!(selector.mode, Mode::Filter | Mode::Search) {
         let column = left_width;
         if column < area.width as usize {
             frame.set_cursor_position((area.x + column as u16, area.y));
@@ -1195,6 +1355,10 @@ fn draw_status(
 /// Where the cursor is: in the panel while one is open, otherwise in the list,
 /// counted against what the filter left.
 fn position(selector: &Selector, metrics: Metrics) -> String {
+    if let Some(themes) = selector.themes.as_ref() {
+        return format!("  {}/{}", themes.cursor.index + 1, choices().len());
+    }
+
     if let Some(panel) = selector.panel.as_ref() {
         return format!(
             "  {}/{}",
@@ -1227,6 +1391,19 @@ fn key_hints(
 
     if selector.mode == Mode::Filter {
         return &[("↑↓", "move"), ("↵", "apply"), ("esc", "cancel")];
+    }
+
+    if selector.mode == Mode::Search {
+        return &[("↵", "accept"), ("esc", "cancel")];
+    }
+
+    if selector.themes.is_some() {
+        return &[
+            ("j/k", "preview"),
+            ("/", "find"),
+            ("↵", "keep"),
+            ("esc", "cancel"),
+        ];
     }
 
     if selector.panel.is_some() {
@@ -1425,6 +1602,50 @@ mod tests {
         assert_eq!(selector.filter, "Change 2");
         assert_eq!(selector.target().unwrap().number, number);
         assert!(!selector.is_refreshing);
+    }
+
+    /// `:theme` works here as it does in a review: moving previews, `/` finds
+    /// by name, Esc restores the theme the list opened on and Enter keeps one.
+    #[test]
+    fn the_theme_list_previews_finds_and_keeps_or_restores() {
+        let mut selector = ready(many());
+        let origin = frame_metrics(&selector).theme.schemes;
+        let send = |selector: &mut Selector, code| {
+            let key = KeyEvent::new(code, Modifiers::NONE);
+            selector.press(key, frame_metrics(selector))
+        };
+
+        press(&mut selector, ":theme");
+        assert!(send(&mut selector, KeyCode::Enter).is_none());
+        assert_eq!(selector.mode, Mode::Themes);
+        let Some(Effect::Theme(next)) = send(&mut selector, KeyCode::Char('j'))
+        else {
+            panic!("moving previews");
+        };
+        assert_ne!(next, origin);
+
+        let Some(Effect::Theme(restored)) =
+            send(&mut selector, KeyCode::Escape)
+        else {
+            panic!("esc restores");
+        };
+        assert_eq!(restored, origin);
+        assert!(selector.themes.is_none());
+
+        press(&mut selector, ":theme");
+        send(&mut selector, KeyCode::Enter);
+        press(&mut selector, "/zenbur");
+        let Some(Effect::Theme(found)) =
+            send(&mut selector, KeyCode::Char('n'))
+        else {
+            panic!("typing a find previews");
+        };
+        assert_eq!(Some(found), Schemes::parse("zenburn"));
+
+        send(&mut selector, KeyCode::Enter);
+        assert!(send(&mut selector, KeyCode::Enter).is_none());
+        assert!(selector.themes.is_none());
+        assert_eq!(selector.mode, Mode::Normal);
     }
 
     #[test]

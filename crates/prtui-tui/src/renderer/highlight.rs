@@ -554,7 +554,7 @@ mod tests {
         let highlighted = highlight_file(
             "generated.js",
             &lines,
-            &Scheme::named("github-dark").unwrap(),
+            Scheme::named("github-dark").unwrap(),
         );
         assert_eq!(highlighted[0].len(), 1);
         assert_eq!(highlighted[0][0].range, 0..MAX_HIGHLIGHT_BYTES + 1);

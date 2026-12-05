@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use prtui_core::{Provider, PullRequestTarget, Repo};
-use prtui_tui::renderer::{Schemes, Theme};
+use prtui_tui::renderer::Theme;
 use prtui_tui::selector::{self, Effect, Message, Selector};
 use prtui_tui::terminal;
 use std::sync::Arc;
@@ -38,7 +38,6 @@ impl<P: Provider> Dashboard<P> {
         terminal: &mut terminal::AppTerminal,
         events: &mut EventStream,
         theme: &mut Theme,
-        schemes: Schemes,
     ) -> Result<Option<PullRequestTarget>> {
         self.selector.resume();
         let effect = self.selector.refresh();
@@ -98,8 +97,13 @@ impl<P: Provider> Dashboard<P> {
                         KeyEventKind::Press | KeyEventKind::Repeat
                     ) =>
                 {
-                    let effect = self.selector.press(key, metrics);
-                    self.execute(effect);
+                    match self.selector.press(key, metrics) {
+                        Some(Effect::Theme(schemes)) => {
+                            let background = theme.terminal_background;
+                            *theme = Theme::new(schemes, background);
+                        }
+                        effect => self.execute(effect),
+                    }
                 }
                 Event::Csi(Csi::Mode(CsiMode::ReportTheme(_))) => {
                     terminal::query_background(terminal)
@@ -108,7 +112,7 @@ impl<P: Provider> Dashboard<P> {
                 Event::Osc(_) => {
                     if let Some(background) = terminal::background_color(&event)
                     {
-                        *theme = Theme::new(schemes, Some(background));
+                        *theme = theme.with_background(background);
                     }
                 }
                 _ => {}
@@ -142,6 +146,7 @@ impl<P: Provider> Dashboard<P> {
                     let _ = self.tx.send(Message::Failed(err.to_string()));
                 }
             }
+            Some(Effect::Theme(_)) => unreachable!(),
             None => {}
         }
     }

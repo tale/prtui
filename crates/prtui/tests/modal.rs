@@ -11,6 +11,7 @@ use prtui_tui::app::review::{Failure, Request, ReviewEvent, Sent};
 use prtui_tui::app::search::Match;
 use prtui_tui::app::{App, Card, Pane};
 use prtui_tui::layout::Layout;
+use prtui_tui::renderer::{Schemes, Theme};
 use ratatui::layout::Rect;
 use std::fmt::Write;
 use termina::event::{KeyCode, KeyEvent, Modifiers};
@@ -613,6 +614,9 @@ fn drawn_lines(layout: &Layout) -> Vec<String> {
         }
         Content::Commits(rows) => {
             rows.lines.iter().map(ToString::to_string).collect()
+        }
+        Content::Themes(lines) => {
+            lines.iter().map(ToString::to_string).collect()
         }
     }
 }
@@ -1372,6 +1376,7 @@ fn ctrl_c_quits_from_every_mode() {
         Mode::Help,
         Mode::Overview,
         Mode::Commits,
+        Mode::Themes,
         Mode::Submit,
     ] {
         let mut app = load();
@@ -1391,6 +1396,7 @@ fn ctrl_c_quits_from_every_mode() {
             Mode::Help => press(&mut app, "?"),
             Mode::Overview => press(&mut app, "K"),
             Mode::Commits => press(&mut app, "L"),
+            Mode::Themes => act(&mut app, &Action::OpenThemes),
             Mode::Submit => press(&mut app, "s"),
         }
         assert_eq!(app.view().mode, mode);
@@ -1421,27 +1427,47 @@ fn escape_says_how_to_quit_rather_than_quitting() {
     assert!(app.should_quit());
 }
 
-/// A picker's Enter folds a folder rather than taking it, and only a file
-/// counts as an answer.
+/// Moving through the theme list recolors the app. Enter keeps the theme
+/// under the cursor and Esc goes back to the one in use when it opened.
 #[test]
-fn picking_folds_folders_and_takes_files() {
+fn the_theme_list_previews_and_keeps_or_restores() {
     let mut app = load();
-    focus_pane(&mut app, Pane::Files);
-    select_file(&mut app, 0);
-    act(&mut app, &Action::Pick);
-    assert!(app.is_picked() && app.should_quit());
+    let original = app.theme();
 
+    act(&mut app, &Action::OpenThemes);
+    assert_eq!(app.view().mode, Mode::Themes);
+    press(&mut app, "j");
+    assert_ne!(app.theme(), original, "moving previews the next theme");
+
+    act(&mut app, &Action::CloseOverlay);
+    assert_eq!(app.view().mode, Mode::Normal);
+    assert_eq!(app.theme(), original, "esc restores the theme");
+
+    act(&mut app, &Action::OpenThemes);
+    press(&mut app, "j");
+    let previewed = app.theme();
+    act(&mut app, &Action::PickTheme);
+    assert_eq!(app.view().mode, Mode::Normal);
+    assert_eq!(app.theme(), previewed, "enter keeps it");
+    assert!(!app.should_quit() && !app.is_picked());
+}
+
+/// A light and dark pair is not in the list, so opening it must not swap the
+/// pair for whatever row the cursor lands on. Finding a theme by name previews
+/// it as it is typed.
+#[test]
+fn the_theme_list_opens_without_switching_and_finds_by_name() {
     let mut app = load();
-    focus_pane(&mut app, Pane::Files);
-    select_file(&mut app, 0);
-    act(&mut app, &Action::Move(Motion::Up(1)));
-    assert!(app.tree_directory().is_some());
-    act(&mut app, &Action::Pick);
-    assert_eq!(app.view().collapsed().len(), 1);
-    assert!(!app.is_picked() && !app.should_quit());
+    let pair = Schemes::parse("light:github,dark:nord").unwrap();
+    app.set_theme(Theme::new(pair, None));
+    let original = app.theme();
 
-    press(&mut app, "q");
-    assert!(!app.is_picked());
+    act(&mut app, &Action::OpenThemes);
+    assert_eq!(app.theme(), original);
+
+    press(&mut app, "/zenburn");
+    let zenburn = Schemes::parse("zenburn").unwrap();
+    assert_eq!(app.theme().schemes, zenburn, "typing a find previews");
 }
 
 #[test]

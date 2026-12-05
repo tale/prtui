@@ -1,4 +1,6 @@
+use super::theme::is_light;
 use ratatui::style::Color;
+use std::sync::OnceLock;
 
 pub(super) const SCHEMES: &[(&str, &str)] =
     include!(concat!(env!("OUT_DIR"), "/schemes.rs"));
@@ -38,18 +40,27 @@ impl Scheme {
     };
 
     /// Finds a bundled scheme by slug, ignoring case.
-    pub fn named(slug: &str) -> Option<Self> {
-        SCHEMES
-            .iter()
+    pub fn named(slug: &str) -> Option<&'static Self> {
+        Self::bundled()
             .find(|(known, _)| known.eq_ignore_ascii_case(slug))
-            .and_then(|(_, text)| Self::parse(text))
+            .map(|(_, scheme)| scheme)
     }
 
     /// Every bundled scheme with its slug.
-    pub fn bundled() -> impl Iterator<Item = (&'static str, Self)> {
-        SCHEMES
+    pub fn bundled() -> impl Iterator<Item = (&'static str, &'static Self)> {
+        static BUNDLED: OnceLock<Vec<(&str, Scheme)>> = OnceLock::new();
+
+        BUNDLED
+            .get_or_init(|| {
+                SCHEMES
+                    .iter()
+                    .filter_map(|(slug, text)| {
+                        Some((*slug, Self::parse(text)?))
+                    })
+                    .collect()
+            })
             .iter()
-            .filter_map(|(slug, text)| Some((*slug, Self::parse(text)?)))
+            .map(|(slug, scheme)| (*slug, scheme))
     }
 
     /// Reads the palette out of a Base16 scheme file.
@@ -99,8 +110,8 @@ pub const fn slot_color(slot: u32) -> Color {
 /// The schemes to use on light and dark terminal backgrounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Schemes {
-    pub light: Scheme,
-    pub dark: Scheme,
+    pub light: &'static Scheme,
+    pub dark: &'static Scheme,
 }
 
 impl Schemes {
@@ -120,8 +131,8 @@ impl Schemes {
 
         if value == "ansi" {
             return Some(Self {
-                light: Scheme::ANSI,
-                dark: Scheme::ANSI,
+                light: &Scheme::ANSI,
+                dark: &Scheme::ANSI,
             });
         }
 
@@ -147,6 +158,52 @@ impl Schemes {
             dark: dark?,
         })
     }
+}
+
+/// A theme `--theme` takes by name.
+pub struct Choice {
+    pub name: &'static str,
+    pub schemes: Schemes,
+    /// What the theme is made for, in a word or two.
+    pub note: &'static str,
+}
+
+/// `auto`, `ansi`, then every bundled scheme.
+pub fn choices() -> &'static [Choice] {
+    static CHOICES: OnceLock<Vec<Choice>> = OnceLock::new();
+
+    CHOICES.get_or_init(|| {
+        let ansi = Schemes {
+            light: &Scheme::ANSI,
+            dark: &Scheme::ANSI,
+        };
+        let mut choices = vec![
+            Choice {
+                name: "auto",
+                schemes: Schemes::github(),
+                note: "follows terminal",
+            },
+            Choice {
+                name: "ansi",
+                schemes: ansi,
+                note: "terminal palette",
+            },
+        ];
+
+        choices.extend(Scheme::bundled().map(|(name, scheme)| Choice {
+            name,
+            schemes: Schemes {
+                light: scheme,
+                dark: scheme,
+            },
+            note: if is_light(scheme.background()) {
+                "light"
+            } else {
+                "dark"
+            },
+        }));
+        choices
+    })
 }
 
 // Values look like `"#191724"`, sometimes with a trailing comment.

@@ -88,6 +88,10 @@ pub enum Action {
     CloseOverlay,
     /// Open the panel that picks which commits the diff shows.
     OpenCommits,
+    /// Open the theme list, which recolors the app as the cursor moves, or
+    /// keep the theme under the cursor.
+    OpenThemes,
+    PickTheme,
 
     /// Hand what the cursor is on to the browser, or put its link on the
     /// clipboard.
@@ -95,8 +99,6 @@ pub enum Action {
     YankLink,
 
     Quit,
-    /// Leave with what the cursor is on as the answer, for pickers.
-    Pick,
 }
 
 impl Action {

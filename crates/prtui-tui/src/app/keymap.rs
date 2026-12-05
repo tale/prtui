@@ -96,24 +96,25 @@ const DEFAULT: &[(&str, &str, &str)] = &[
     ("c", "<Esc>", "cancel-command-line"),
     ("r", "<Esc>", "cancel-submit"),
     ("nv", "q", "quit"),
-    ("nvifscrhol", "<C-c>", "quit"),
-    ("hol", "j", "move-down"),
-    ("hol", "k", "move-up"),
-    ("hol", "<Down>", "move-down"),
-    ("hol", "<Up>", "move-up"),
-    ("hol", "<C-d>", "half-page-down"),
-    ("hol", "<C-u>", "half-page-up"),
-    ("hol", "gg", "goto-first-line"),
-    ("hol", "G", "goto-last-line"),
-    ("hol", "/", "find"),
-    ("hol", "n", "next-match"),
-    ("hol", "N", "prev-match"),
+    ("nvifscrholt", "<C-c>", "quit"),
+    ("holt", "j", "move-down"),
+    ("holt", "k", "move-up"),
+    ("holt", "<Down>", "move-down"),
+    ("holt", "<Up>", "move-up"),
+    ("holt", "<C-d>", "half-page-down"),
+    ("holt", "<C-u>", "half-page-up"),
+    ("holt", "gg", "goto-first-line"),
+    ("holt", "G", "goto-last-line"),
+    ("holt", "/", "find"),
+    ("holt", "n", "next-match"),
+    ("holt", "N", "prev-match"),
     ("ol", "<CR>", "activate"),
+    ("t", "<CR>", "pick-theme"),
     ("l", "v", "enter-visual"),
     ("l", "V", "enter-visual"),
     ("o", "gx", "open"),
-    ("hol", "<Esc>", "close-panel"),
-    ("hol", "q", "close-panel"),
+    ("holt", "<Esc>", "close-panel"),
+    ("holt", "q", "close-panel"),
     ("h", "?", "close-panel"),
     ("o", "K", "close-panel"),
     ("l", "L", "close-panel"),
@@ -217,14 +218,6 @@ impl Keymap {
         keymap.bindings.retain(|binding| {
             (binding.command.build)(Count::default()).is_local()
         });
-        keymap
-    }
-
-    /// Local bindings, with Enter picking a file.
-    pub fn preview() -> Self {
-        let mut keymap = Self::local();
-        let enter = Self::from_table(&[("n", "<CR>", "pick")]);
-        keymap.bindings.splice(0..0, enter.bindings);
         keymap
     }
 

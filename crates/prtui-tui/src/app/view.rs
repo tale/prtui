@@ -106,6 +106,10 @@ impl<'a> View<'a> {
         self.app.commit_span()
     }
 
+    pub fn is_picker(self) -> bool {
+        self.app.is_picker()
+    }
+
     pub fn local_root(self) -> Option<&'a str> {
         self.app.local_root.as_deref()
     }
