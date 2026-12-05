@@ -415,6 +415,7 @@ struct RuntimeState {
     status: String,
     loading_frame: usize,
     should_quit: bool,
+    is_picked: bool,
     in_flight: usize,
     is_refreshing: bool,
     effects: Vec<Effect>,
@@ -726,6 +727,11 @@ impl App {
                 true
             }
         }
+    }
+
+    /// Whether the session ended by picking the open file.
+    pub const fn is_picked(&self) -> bool {
+        self.runtime.is_picked
     }
 
     pub const fn should_quit(&self) -> bool {
@@ -1358,6 +1364,16 @@ impl App {
                     self.runtime.status =
                         "waiting for pending requests before leaving…".into();
                 }
+            }
+            Action::Pick
+                if self.navigation.pane == Pane::Files
+                    && self.navigation.tree_directory.is_some() =>
+            {
+                self.toggle_directory(layout);
+            }
+            Action::Pick => {
+                self.runtime.is_picked = true;
+                self.runtime.should_quit = true;
             }
             Action::TogglePane => self.toggle_pane(),
             Action::ToggleTree => {

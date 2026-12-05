@@ -56,7 +56,7 @@ async fn preview() -> Result<()> {
     files.push(sample("ansi".into(), " your terminal's own colors"));
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
-    let chosen = RefCell::new(String::new());
+    let picked = RefCell::new(None);
     let schemes = |app: &App| {
         let slug = app.current_path().and_then(|path| path.rsplit('/').next());
         let Some((slug, schemes)) =
@@ -65,7 +65,9 @@ async fn preview() -> Result<()> {
             return Schemes::github();
         };
 
-        slug.clone_into(&mut chosen.borrow_mut());
+        if app.is_picked() {
+            *picked.borrow_mut() = Some(slug.to_owned());
+        }
         schemes
     };
 
@@ -100,7 +102,9 @@ async fn preview() -> Result<()> {
     })
     .await?;
 
-    println!("--theme {}", chosen.borrow());
+    if let Some(slug) = picked.into_inner() {
+        println!("--theme {slug}");
+    }
     Ok(())
 }
 

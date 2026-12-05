@@ -95,6 +95,8 @@ pub enum Action {
     YankLink,
 
     Quit,
+    /// Leave with what the cursor is on as the answer, for pickers.
+    Pick,
 }
 
 impl Action {

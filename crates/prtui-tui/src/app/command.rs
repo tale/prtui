@@ -378,6 +378,12 @@ pub const COMMANDS: &[Command] = &[
         build: |_| Action::Quit,
     },
     Command {
+        name: "pick",
+        group: "prtui",
+        summary: "fold a folder, or pick the file and leave",
+        build: |_| Action::Pick,
+    },
+    Command {
         name: "run-command-line",
         group: "command line",
         summary: "run what was typed",
