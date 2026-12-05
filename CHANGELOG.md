@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0 (2026-12-05)
+
+### Breaking Changes
+
+- `--theme` no longer accepts `dark` or `light`, use `github-dark` or `github` instead.
+
+### Features
+
+- Specifying `--theme ansi` will generate a theme using the terminal's own color palette.
+- Added support for bundled Base16 color schemes, which also color syntax highlighting.
+- `:theme` previews and switches the color theme for the rest of the session.
+- Added `prtui themes` to preview the bundled color schemes in the terminal.
+
+### Fixes
+
+- The automatic theme follows the terminal background color instead of the system appearance.
+- Visible files are now run syntax highlighting first when opening a diff.
+
 ## 0.5.0 (2026-11-10)
 
 ### Features
