@@ -198,6 +198,7 @@ impl App {
                 };
                 edit(search);
                 self.sync_search(layout);
+                self.preview_theme();
             }
             Mode::CommandLine => {
                 let Some(line) = self.prompts.command_line.as_mut() else {
@@ -209,7 +210,8 @@ impl App {
             | Mode::Visual
             | Mode::Help
             | Mode::Overview
-            | Mode::Commits => {
+            | Mode::Commits
+            | Mode::Themes => {
                 return false;
             }
         }

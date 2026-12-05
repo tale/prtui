@@ -9,6 +9,8 @@ use crate::app::{CommitsState, SummaryState};
 use crate::commits;
 use crate::expand::Gap;
 use crate::overview;
+use crate::renderer::{Theme, choices};
+use crate::text::measure::truncate;
 use crate::ui::SPINNER;
 use ratatui::layout::{Constraint, Direction, Rect};
 use ratatui::style::Style;
@@ -177,6 +179,7 @@ pub enum Content {
     Keys(Vec<Reference>),
     Overview(overview::Rows),
     Commits(commits::Rows),
+    Themes(Vec<Line<'static>>),
 }
 
 impl Content {
@@ -185,6 +188,7 @@ impl Content {
             Self::Keys(lines) => lines.len(),
             Self::Overview(rows) => rows.len(),
             Self::Commits(rows) => rows.len(),
+            Self::Themes(lines) => lines.len(),
         }
     }
 
@@ -208,6 +212,9 @@ impl Content {
             }
             Self::Commits(rows) => {
                 rows.lines.get(index).map(ToString::to_string)
+            }
+            Self::Themes(_) => {
+                choices().get(index).map(|choice| choice.name.to_owned())
             }
         }
     }
@@ -246,6 +253,20 @@ pub(crate) fn panel_area(area: Rect) -> Rect {
     }
 }
 
+/// Widest the theme list gets. It sits at the side so the diff it recolors
+/// stays in view.
+const THEME_PANEL_WIDTH: u16 = 40;
+
+pub(crate) fn theme_panel_area(area: Rect) -> Rect {
+    let width = THEME_PANEL_WIDTH.min(area.width);
+
+    Rect {
+        x: area.x + area.width - width,
+        width,
+        ..panel_area(area)
+    }
+}
+
 pub(crate) const fn panel_inner(area: Rect) -> Rect {
     Rect {
         x: area.x + 2,
@@ -258,7 +279,11 @@ pub(crate) const fn panel_inner(area: Rect) -> Rect {
 fn build_overlay(app: AppView<'_>, body: Rect) -> Option<Overlay> {
     let mode = app.overlay_mode()?;
 
-    let area = panel_area(body);
+    let area = if mode == Mode::Themes {
+        theme_panel_area(body)
+    } else {
+        panel_area(body)
+    };
     let inner = panel_inner(area);
 
     let (title, content) = match mode {
@@ -266,6 +291,10 @@ fn build_overlay(app: AppView<'_>, body: Rect) -> Option<Overlay> {
         Mode::Commits => (
             " commits ",
             Content::Commits(build_commits(app, inner.width)),
+        ),
+        Mode::Themes => (
+            " themes ",
+            Content::Themes(theme_rows(app.theme(), inner.width)),
         ),
         _ => (
             " overview ",
@@ -344,6 +373,23 @@ fn build_commits(app: AppView<'_>, width: u16) -> commits::Rows {
         lines: vec![line],
         entries: vec![None],
     }
+}
+
+/// One row per theme `:theme` offers, its name and what it is made for.
+pub(crate) fn theme_rows(theme: Theme, width: u16) -> Vec<Line<'static>> {
+    choices()
+        .iter()
+        .map(|choice| {
+            let room = (width as usize).saturating_sub(choice.note.len() + 1);
+            Line::from(vec![
+                Span::styled(
+                    format!("{:room$} ", truncate(choice.name, room)),
+                    Style::default().fg(theme.code),
+                ),
+                Span::styled(choice.note, Style::default().fg(theme.dim)),
+            ])
+        })
+        .collect()
 }
 
 /// Rows the composer takes, which is also the submit form's editor budget.

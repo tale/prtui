@@ -12,6 +12,8 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub mode: ThemeMode,
+    /// The schemes this was picked from.
+    pub schemes: Schemes,
     /// The detected terminal background this was blended against.
     pub terminal_background: Option<u32>,
     pub syntax: Scheme,
@@ -55,44 +57,51 @@ impl Theme {
     /// Without a detected background the dark scheme stands on its own.
     /// ANSI colors code from the terminal palette over the GitHub pair.
     pub fn new(schemes: Schemes, background: Option<u32>) -> Self {
-        if schemes.dark == Scheme::ANSI {
+        let theme = if *schemes.dark == Scheme::ANSI {
             let github = Self::new(Schemes::github(), background);
             let mut syntax = Scheme::ANSI;
             // Bright black is the background in some palettes, like Solarized.
             syntax.base[COMMENT] = github.syntax.base[COMMENT];
-            return Self {
+            Self {
                 syntax,
                 code: Color::Reset,
                 ..github
+            }
+        } else if let Some(background) = background {
+            let scheme = if is_light(background) {
+                schemes.light
+            } else {
+                schemes.dark
             };
-        }
-
-        let Some(background) = background else {
-            return Self::from_scheme(&schemes.dark, schemes.dark.background());
-        };
-
-        let scheme = if is_light(background) {
-            schemes.light
+            Self::from_scheme(scheme, background)
         } else {
-            schemes.dark
+            Self::from_scheme(schemes.dark, schemes.dark.background())
         };
+
         Self {
-            terminal_background: Some(background),
-            ..Self::from_scheme(&scheme, background)
+            schemes,
+            terminal_background: background,
+            ..theme
         }
+    }
+
+    /// The same schemes, blended against a new terminal background.
+    #[must_use]
+    pub fn with_background(self, background: u32) -> Self {
+        Self::new(self.schemes, Some(background))
     }
 
     pub fn dark() -> Self {
         let scheme = Schemes::github().dark;
-        Self::from_scheme(&scheme, scheme.background())
+        Self::from_scheme(scheme, scheme.background())
     }
 
     pub fn light() -> Self {
         let scheme = Schemes::github().light;
-        Self::from_scheme(&scheme, scheme.background())
+        Self::from_scheme(scheme, scheme.background())
     }
 
-    pub fn from_scheme(scheme: &Scheme, background: u32) -> Self {
+    pub fn from_scheme(scheme: &'static Scheme, background: u32) -> Self {
         let luma = luma(background);
         let foreground = rgb(scheme.foreground());
         let background = rgb(background);
@@ -140,6 +149,10 @@ impl Theme {
 
         Self {
             mode,
+            schemes: Schemes {
+                light: scheme,
+                dark: scheme,
+            },
             terminal_background: None,
             syntax,
             background: Color::Reset,
@@ -194,7 +207,7 @@ fn hex(color: Color) -> u32 {
     u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
 }
 
-const fn is_light(hex: u32) -> bool {
+pub(super) const fn is_light(hex: u32) -> bool {
     luma(hex) >= LUMA_MAX / 2
 }
 
@@ -265,17 +278,15 @@ fn mix(from: Color, to: Color, percent: u16) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::renderer::scheme::SCHEMES;
 
     // About the smallest step in OKLab that reads as a different color.
     const NOTICEABLE: f64 = 0.02;
 
     #[test]
     fn every_bundled_scheme_draws_visible_rows() {
-        for (slug, text) in SCHEMES {
-            let scheme = Scheme::parse(text).unwrap();
+        for (slug, scheme) in Scheme::bundled() {
             let background = rgb(scheme.background());
-            let theme = Theme::from_scheme(&scheme, scheme.background());
+            let theme = Theme::from_scheme(scheme, scheme.background());
 
             for (label, row, against) in [
                 ("add", theme.add, background),

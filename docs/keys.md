@@ -80,6 +80,7 @@ Press `:`, type a command, then `Enter`. `Esc` cancels. `↑` / `↓` recall com
 | `:noh`            | Clear the search or filter            |
 | `:w` / `:submit`  | Open the review form                  |
 | `:h` / `:help`    | Open the key reference                |
+| `:theme`          | Preview and switch the color theme    |
 | `:o` / `:open`    | Open the current context in a browser |
 | `:y` / `:yank`    | Copy a permalink                      |
 | `:q` / `:quit`    | Leave the review                      |

@@ -208,7 +208,7 @@ pub async fn run(schemes: Schemes) -> Result<()> {
     }
     let mut theme = Theme::new(schemes, terminal::detect_background());
     let root = snapshot.root.clone();
-    let app = App::local(
+    let mut app = App::local(
         theme,
         snapshot.root.display().to_string(),
         snapshot.files,
@@ -221,8 +221,7 @@ pub async fn run(schemes: Schemes) -> Result<()> {
             terminal,
             events,
             &mut theme,
-            |_| schemes,
-            app,
+            &mut app,
             ReviewExit::Process,
             move |effect, tx, _| {
                 if effect != Effect::FetchFiles {

@@ -15,8 +15,12 @@ and switches when the background changes.
 
 ## Choose a theme
 
-Run `prtui themes` to preview every scheme in your terminal. Press Enter to print
-the `--theme` flag for the selected one.
+Run `prtui themes` to preview every scheme in your terminal. Moving through the
+list recolors a sample diff, and `Enter` prints the `--theme` flag for the
+selected one.
+
+Anywhere in prtui, `:theme` opens the same list and recolors what is on screen. `Enter`
+keeps the theme until prtui exits, and `Esc` goes back to the one you had.
 
 Pass a scheme name to `--theme` to use it on any background:
 

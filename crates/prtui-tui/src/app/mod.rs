@@ -15,6 +15,7 @@ mod prompt;
 pub mod review;
 mod scope;
 pub mod search;
+mod themes;
 mod view;
 
 pub use scope::CommitsState;
@@ -25,7 +26,7 @@ use crate::expand::{self, Gap, Place, Reveal};
 use crate::layout::rows::ThreadState;
 use crate::layout::{Content, Layout};
 use crate::overview::{self, FoldState};
-use crate::renderer::{Scheme, Segment, Theme};
+use crate::renderer::{Scheme, Schemes, Segment, Theme};
 use crate::vim::Cursor;
 use action::Action;
 use draft::{Anchor, Attachment, Draft, Sync};
@@ -367,6 +368,8 @@ struct NavigationState {
     overview_folds: FoldState,
     /// The commit a range selection in the commit panel started on.
     commit_anchor: Option<usize>,
+    /// The theme in use when the theme list opened, which closing it restores.
+    theme_origin: Option<Schemes>,
 }
 
 impl Default for NavigationState {
@@ -388,6 +391,7 @@ impl Default for NavigationState {
             overlay_match: None,
             overview_folds: FoldState::default(),
             commit_anchor: None,
+            theme_origin: None,
         }
     }
 }
@@ -415,7 +419,7 @@ struct RuntimeState {
     status: String,
     loading_frame: usize,
     should_quit: bool,
-    is_picked: bool,
+    picker: themes::Picker,
     in_flight: usize,
     is_refreshing: bool,
     effects: Vec<Effect>,
@@ -473,10 +477,6 @@ impl App {
             fetching: HashSet::new(),
             deferred: None,
         }
-    }
-
-    pub fn set_keymap(&mut self, keymap: Keymap) {
-        self.keymap = keymap;
     }
 
     /// Opens a local snapshot with file navigation and no provider actions.
@@ -727,11 +727,6 @@ impl App {
                 true
             }
         }
-    }
-
-    /// Whether the session ended by picking the open file.
-    pub const fn is_picked(&self) -> bool {
-        self.runtime.is_picked
     }
 
     pub const fn should_quit(&self) -> bool {
@@ -1365,15 +1360,12 @@ impl App {
                         "waiting for pending requests before leaving…".into();
                 }
             }
-            Action::Pick
-                if self.navigation.pane == Pane::Files
-                    && self.navigation.tree_directory.is_some() =>
-            {
-                self.toggle_directory(layout);
-            }
-            Action::Pick => {
-                self.runtime.is_picked = true;
-                self.runtime.should_quit = true;
+            // The cursor starts on the theme in use, or on `auto` when that is
+            // a pair the list lacks, so there is nothing to preview yet.
+            Action::OpenThemes => return self.open_themes(layout),
+            Action::PickTheme => self.pick_theme(),
+            Action::CloseOverlay if self.navigation.mode == Mode::Themes => {
+                self.cancel_themes();
             }
             Action::TogglePane => self.toggle_pane(),
             Action::ToggleTree => {
@@ -1471,6 +1463,8 @@ impl App {
             }
             Action::EditLine(edit) => self.edit_line(edit, layout),
         }
+
+        self.preview_theme();
     }
 
     fn request_summary(&mut self) {

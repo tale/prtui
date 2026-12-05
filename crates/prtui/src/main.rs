@@ -323,7 +323,7 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     if let Some(Command::Themes { json }) = args.command {
-        return themes::run(json).await;
+        return themes::run(json, args.theme).await;
     }
 
     if matches!(args.command, Some(Command::Diff)) {
@@ -369,12 +369,11 @@ async fn start<P: Provider>(
     // notification can still update it inside the session.
     let theme = Theme::new(args.theme, terminal::detect_background());
 
-    run(theme, args.theme, launch, provider).await
+    run(theme, launch, provider).await
 }
 
 async fn run<P: Provider>(
     theme: Theme,
-    schemes: Schemes,
     launch: Launch,
     provider: P,
 ) -> Result<()> {
@@ -387,7 +386,6 @@ async fn run<P: Provider>(
                     terminal,
                     events,
                     &mut theme,
-                    schemes,
                     PullRequestTarget {
                         repo: Arc::new(repo),
                         number,
@@ -402,9 +400,8 @@ async fn run<P: Provider>(
                 let mut is_preloaded = false;
 
                 loop {
-                    let Some(target) = dashboard
-                        .select(terminal, events, &mut theme, schemes)
-                        .await?
+                    let Some(target) =
+                        dashboard.select(terminal, events, &mut theme).await?
                     else {
                         break;
                     };
@@ -421,7 +418,6 @@ async fn run<P: Provider>(
                             terminal,
                             events,
                             &mut theme,
-                            schemes,
                             target,
                             provider,
                             ReviewExit::Dashboard,
@@ -444,7 +440,6 @@ async fn event_loop<P: Provider>(
     terminal: &mut terminal::AppTerminal,
     events: &mut EventStream,
     theme: &mut Theme,
-    schemes: Schemes,
     target: PullRequestTarget,
     provider: P,
     exit: ReviewExit,
@@ -458,8 +453,7 @@ async fn event_loop<P: Provider>(
         terminal,
         events,
         theme,
-        |_| schemes,
-        app,
+        &mut app,
         exit,
         move |effect, tx, terminal| {
             match effect {
@@ -539,8 +533,7 @@ async fn viewer_loop(
     terminal: &mut terminal::AppTerminal,
     events: &mut EventStream,
     theme: &mut Theme,
-    schemes: impl Fn(&App) -> Schemes,
-    mut app: App,
+    app: &mut App,
     mut exit: ReviewExit,
     mut execute: impl FnMut(
         Effect,
@@ -574,7 +567,7 @@ async fn viewer_loop(
         }
 
         if is_dirty {
-            layout = present_frame(terminal, &app, exit.hint())?;
+            layout = present_frame(terminal, app, exit.hint())?;
             is_dirty = false;
         }
 
@@ -615,14 +608,12 @@ async fn viewer_loop(
                                 break;
                             }
 
-                            input.dispatch_key(&mut app, key, &layout);
-                            let background = app.theme().terminal_background;
-                            app.set_theme(Theme::new(schemes(&app), background));
+                            input.dispatch_key(app, key, &layout);
                             is_dirty = true;
                         }
                     }
                     Event::Paste(text) => {
-                        input.dispatch_paste(&mut app, &text, &layout);
+                        input.dispatch_paste(app, &text, &layout);
                         is_dirty = true;
                     }
                     // The reported scheme can be the OS appearance rather than
@@ -634,7 +625,7 @@ async fn viewer_loop(
                     Event::Osc(_) => {
                         if let Some(background) =
                             terminal::background_color(&event)
-                            && app.set_theme(Theme::new(schemes(&app), Some(background)))
+                            && app.set_theme(app.theme().with_background(background))
                         {
                             is_dirty = true;
                         }

@@ -378,10 +378,16 @@ pub const COMMANDS: &[Command] = &[
         build: |_| Action::Quit,
     },
     Command {
-        name: "pick",
+        name: "theme",
         group: "prtui",
-        summary: "fold a folder, or pick the file and leave",
-        build: |_| Action::Pick,
+        summary: "switch the color theme",
+        build: |_| Action::OpenThemes,
+    },
+    Command {
+        name: "pick-theme",
+        group: "prtui",
+        summary: "keep the theme under the cursor",
+        build: |_| Action::PickTheme,
     },
     Command {
         name: "run-command-line",
