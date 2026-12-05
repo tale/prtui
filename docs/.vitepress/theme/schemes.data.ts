@@ -18,39 +18,39 @@ const crates = "../../../crates";
 
 export default defineLoader({
   watch: [
-    `${crates}/prtui-tui/schemes.conf`,
+    `${crates}/prtui-tui/schemes.tsv`,
     `${crates}/prtui-tui/src/renderer/*.rs`,
     `${crates}/prtui/src/themes.rs`,
   ],
   load(files) {
-    const conf = files.find((file) => file.endsWith("schemes.conf"))!;
+    const table = files.find((file) => file.endsWith("schemes.tsv"))!;
     const output = execFileSync(
       "cargo",
       ["run", "--quiet", "-p", "prtui", "--", "themes", "--json"],
       {
-        cwd: dirname(conf),
+        cwd: dirname(table),
         encoding: "utf8",
       },
     );
 
-    const bodies = new Map(
-      readFileSync(conf, "utf8")
-        .split("\n[")
-        .slice(1)
-        .map((section) => section.split(/\]\n(.*)/s) as [string, string]),
+    // Each line is the slug, the colors, the name, and the author.
+    const credits = new Map(
+      readFileSync(table, "utf8")
+        .split("\n")
+        .filter((line) => line && !line.startsWith("#"))
+        .map((line) => {
+          const [slug, , name, author] = line.split("\t");
+          return [slug, { name, author }];
+        }),
     );
 
     return JSON.parse(output).map((theme: Omit<Scheme, "name" | "author">) => {
-      const body = bodies.get(theme.slug) ?? "";
+      const credit = credits.get(theme.slug);
       return {
         ...theme,
-        name: field(body, "name") || theme.slug,
-        author: field(body, "author").replace(/\s*[(<][^)>]*[)>]/g, ""),
+        name: credit?.name || theme.slug,
+        author: (credit?.author ?? "").replace(/\s*[(<][^)>]*[)>]/g, ""),
       };
     });
   },
 });
-
-function field(body: string, key: string) {
-  return body.match(new RegExp(`^${key}:\\s*"?([^"\\n]*)`, "m"))?.[1].trim() ?? "";
-}

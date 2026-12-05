@@ -2,7 +2,8 @@ use super::theme::is_light;
 use ratatui::style::Color;
 use std::sync::OnceLock;
 
-pub(super) const SCHEMES: &[(&str, &str)] =
+// Built from schemes.tsv by build.rs.
+const SCHEMES: &[(&str, Scheme)] =
     include!(concat!(env!("OUT_DIR"), "/schemes.rs"));
 
 /// A Base16 color scheme represented as 16 RGB colors.
@@ -48,45 +49,7 @@ impl Scheme {
 
     /// Every bundled scheme with its slug.
     pub fn bundled() -> impl Iterator<Item = (&'static str, &'static Self)> {
-        static BUNDLED: OnceLock<Vec<(&str, Scheme)>> = OnceLock::new();
-
-        BUNDLED
-            .get_or_init(|| {
-                SCHEMES
-                    .iter()
-                    .filter_map(|(slug, text)| {
-                        Some((*slug, Self::parse(text)?))
-                    })
-                    .collect()
-            })
-            .iter()
-            .map(|(slug, scheme)| (*slug, scheme))
-    }
-
-    /// Reads the palette out of a Base16 scheme file.
-    pub fn parse(text: &str) -> Option<Self> {
-        let mut base = [None; 16];
-
-        for line in text.lines() {
-            let Some((key, value)) = line.trim().split_once(':') else {
-                continue;
-            };
-            let Some(slot) = key.strip_prefix("base0") else {
-                continue;
-            };
-            let Ok(index) = usize::from_str_radix(slot, 16) else {
-                continue;
-            };
-
-            base[index] = hex(value);
-        }
-
-        let mut slots = [0; 16];
-        for (slot, parsed) in slots.iter_mut().zip(base) {
-            *slot = parsed?;
-        }
-
-        Some(Self { base: slots })
+        SCHEMES.iter().map(|(slug, scheme)| (*slug, scheme))
     }
 
     pub const fn background(&self) -> u32 {
@@ -206,26 +169,16 @@ pub fn choices() -> &'static [Choice] {
     })
 }
 
-// Values look like `"#191724"`, sometimes with a trailing comment.
-fn hex(value: &str) -> Option<u32> {
-    let digits = value.trim().trim_start_matches('"').strip_prefix('#')?;
-    u32::from_str_radix(digits.get(..6)?, 16).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn parses_every_bundled_scheme() {
-        for (name, text) in SCHEMES {
-            assert!(Scheme::parse(text).is_some(), "{name} does not parse");
-        }
-
+    fn finds_bundled_schemes_by_name() {
         let github = Scheme::named("GitHub-Dark").unwrap();
         assert_eq!(github.background(), 0x0d1117);
         assert_eq!(github.base[0x8], 0xff7b72);
-        assert_eq!(Scheme::parse("base00: \"#0d1117\""), None);
+        assert_eq!(Scheme::named("nope"), None);
     }
 
     #[test]
