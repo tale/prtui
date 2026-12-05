@@ -8,9 +8,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("e", "refresh"),
     ("edit", "refresh"),
     ("q", "quit"),
-    ("q!", "quit"),
     ("qa", "quit"),
-    ("qa!", "quit"),
     ("w", "submit"),
     ("write", "submit"),
     ("h", "help"),
@@ -45,10 +43,13 @@ pub fn parse(line: &str) -> Result<Option<Action>, String> {
         return Ok(Some(Action::Move(Motion::Line(number))));
     }
 
+    // Vim's `!` forces a command past unsaved changes. Nothing here is
+    // unsaved, so `:e!` and `:q!` mean what they do without it.
+    let bare = text.strip_suffix('!').unwrap_or(text);
     let name = ALIASES
         .iter()
-        .find(|(alias, _)| *alias == text)
-        .map_or(text, |(_, name)| name);
+        .find(|(alias, _)| *alias == bare)
+        .map_or(bare, |(_, name)| name);
 
     let Some(command) = command::find(name) else {
         return Err(format!("not a command: {text}"));
@@ -83,6 +84,14 @@ mod tests {
         assert_eq!(run("submit"), Ok(Some(Action::StartSubmit)));
         assert_eq!(run("next-comment"), Ok(Some(Action::NextComment(1))));
         assert_eq!(run("tree"), Ok(Some(Action::ToggleTree)));
+    }
+
+    #[test]
+    fn a_bang_runs_the_command_it_follows() {
+        assert_eq!(run("e!"), Ok(Some(Action::Refresh)));
+        assert_eq!(run("q!"), Ok(Some(Action::Quit)));
+        assert_eq!(run("refresh!"), Ok(Some(Action::Refresh)));
+        assert_eq!(run("nope!"), Err("not a command: nope!".to_owned()));
     }
 
     #[test]

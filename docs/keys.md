@@ -85,6 +85,7 @@ Press `:`, type a command, then `Enter`. `Esc` cancels. `↑` / `↓` recall com
 | `:y` / `:yank`    | Copy a permalink                      |
 | `:q` / `:quit`    | Leave the review                      |
 
+A trailing `!` is accepted and ignored, so `:e!` and `:q!` work as in Vim.
 Named actions also work as commands, for example `:next-file`, `:overview`,
 `:commits`, and `:expand-file`.
 
