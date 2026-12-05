@@ -78,6 +78,8 @@ Press `:`, type a command, then `Enter`. `Esc` cancels. `↑` / `↓` recall com
 | `:e` / `:refresh` | Reload the current data            |
 | `:tree`           | Show or hide the file tree         |
 | `:42` / `:$`      | Jump to line 42 / the last line    |
+| `:cn` / `:cp`     | Next / previous open thread        |
+| `:bn` / `:bp`     | Next / previous file               |
 | `:noh`            | Clear the search or filter         |
 | `:w` / `:submit`  | Open the review form               |
 | `:h` / `:help`    | Open the key reference             |

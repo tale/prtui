@@ -21,6 +21,20 @@ const ALIASES: &[(&str, &str)] = &[
     ("y", "yank"),
     ("noh", "clear-find"),
     ("nohlsearch", "clear-find"),
+    // Vim's quickfix list steps through problems, and its buffer list through
+    // files. Here those are the open threads and the changed files.
+    ("cn", "next-comment"),
+    ("cnext", "next-comment"),
+    ("cp", "prev-comment"),
+    ("cprevious", "prev-comment"),
+    ("cN", "prev-comment"),
+    ("cNext", "prev-comment"),
+    ("bn", "next-file"),
+    ("bnext", "next-file"),
+    ("bp", "prev-file"),
+    ("bprevious", "prev-file"),
+    ("bN", "prev-file"),
+    ("bNext", "prev-file"),
 ];
 
 /// Resolves a `:` line into the action it names.
@@ -100,6 +114,8 @@ mod tests {
         assert_eq!(run("submit"), Ok(Some(Action::StartSubmit)));
         assert_eq!(run("next-comment"), Ok(Some(Action::NextComment(1))));
         assert_eq!(run("tree"), Ok(Some(Action::ToggleTree)));
+        assert_eq!(run("cn"), Ok(Some(Action::NextComment(1))));
+        assert_eq!(run("bp"), Ok(Some(Action::PrevFile(1))));
     }
 
     #[test]
