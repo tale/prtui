@@ -64,8 +64,8 @@ prtui --theme catppuccin-mocha
 prtui diff --theme light:catppuccin-latte,dark:catppuccin-mocha
 ```
 
-Run `prtui themes` to list the bundled schemes, or browse them on the
-[Themes](/themes) page.
+Run `prtui themes` to preview the bundled schemes in your terminal, or browse
+them on the [Themes](/themes) page.
 
 ## Troubleshooting
 

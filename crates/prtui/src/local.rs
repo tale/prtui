@@ -221,7 +221,7 @@ pub async fn run(schemes: Schemes) -> Result<()> {
             terminal,
             events,
             &mut theme,
-            schemes,
+            |_| schemes,
             app,
             ReviewExit::Process,
             move |effect, tx, _| {

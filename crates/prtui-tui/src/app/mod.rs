@@ -474,6 +474,10 @@ impl App {
         }
     }
 
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
     /// Opens a local snapshot with file navigation and no provider actions.
     pub fn local(
         theme: Theme,

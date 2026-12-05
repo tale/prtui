@@ -12,6 +12,8 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub mode: ThemeMode,
+    /// The detected terminal background this was blended against.
+    pub terminal_background: Option<u32>,
     pub syntax: Scheme,
     pub background: Color,
     pub add: Color,
@@ -74,7 +76,10 @@ impl Theme {
         } else {
             schemes.dark
         };
-        Self::from_scheme(&scheme, background)
+        Self {
+            terminal_background: Some(background),
+            ..Self::from_scheme(&scheme, background)
+        }
     }
 
     pub fn dark() -> Self {
@@ -135,6 +140,7 @@ impl Theme {
 
         Self {
             mode,
+            terminal_background: None,
             syntax,
             background: Color::Reset,
             add,

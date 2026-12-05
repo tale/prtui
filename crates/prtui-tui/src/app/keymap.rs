@@ -220,6 +220,14 @@ impl Keymap {
         keymap
     }
 
+    /// Local bindings, with Enter leaving like `q` does.
+    pub fn preview() -> Self {
+        let mut keymap = Self::local();
+        let enter = Self::from_table(&[("n", "<CR>", "quit")]);
+        keymap.bindings.splice(0..0, enter.bindings);
+        keymap
+    }
+
     /// The key reference: each command normal mode binds, under the first
     /// chord that binds it.
     ///
