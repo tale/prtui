@@ -50,8 +50,24 @@ struct Builder {
     code_language: Option<String>,
     table_cell: usize,
     table_header: bool,
-    in_summary: bool,
+    markup: Markup,
     image: Option<PendingImage>,
+}
+
+/// Raw HTML arrives a line or a tag per event, so what it has opened outlives
+/// the event that opened it.
+#[derive(Default)]
+struct Markup {
+    in_summary: bool,
+    in_comment: bool,
+    /// Whether each enclosing `<details>` was written open.
+    details: Vec<bool>,
+    /// How deep inside a closed `<details>` body the parser is. GitHub shows
+    /// only the summary of one, so nothing in it is drawn.
+    hidden_depth: usize,
+    /// Set when a `<details>` closes. Summaries stack, but what follows them
+    /// is set apart by a blank line.
+    is_after_details: bool,
 }
 
 impl Builder {
@@ -68,7 +84,7 @@ impl Builder {
             code_language: None,
             table_cell: 0,
             table_header: false,
-            in_summary: false,
+            markup: Markup::default(),
             image: None,
         }
     }
@@ -77,6 +93,9 @@ impl Builder {
         let text = text.into();
         if text.is_empty() {
             return;
+        }
+        if std::mem::take(&mut self.markup.is_after_details) {
+            self.blank_line();
         }
         self.ensure_quote_prefix();
         push_span(&mut self.current.spans, text, style);
@@ -88,7 +107,7 @@ impl Builder {
             return;
         }
 
-        let style = if self.in_summary {
+        let style = if self.markup.in_summary {
             self.style
                 .fg(self.theme.heading)
                 .add_modifier(Modifier::BOLD)
@@ -361,77 +380,156 @@ impl Builder {
         }
     }
 
+    /// Walks a chunk of raw HTML a tag at a time.
     fn html(&mut self, raw: &str) {
-        let lower = raw.to_ascii_lowercase();
-        if lower.contains("<br") {
-            self.finish_line();
-        }
+        let mut rest = raw;
 
-        // Attachments dropped into a comment often arrive as raw <img> tags.
-        if lower.contains("<img") {
-            for (url, alt) in img_tags(raw) {
-                self.push_image(url, alt);
+        while !rest.is_empty() {
+            if self.markup.in_comment {
+                let Some(end) = rest.find("-->") else {
+                    return;
+                };
+                rest = &rest[end + 3..];
+                self.markup.in_comment = false;
+                continue;
+            }
+
+            if let Some(after) = rest.strip_prefix("<!--") {
+                rest = after;
+                self.markup.in_comment = true;
+                continue;
+            }
+
+            if rest.starts_with('<') {
+                let end = rest.find('>').map_or(rest.len(), |end| end + 1);
+                self.html_tag(&rest[..end]);
+                rest = &rest[end..];
+                continue;
+            }
+
+            let end = rest.find('<').unwrap_or(rest.len());
+            self.html_text(&rest[..end]);
+            rest = &rest[end..];
+        }
+    }
+
+    fn html_tag(&mut self, tag: &str) {
+        let lower = tag.to_ascii_lowercase();
+        let is_closing = lower.starts_with("</");
+        let name: String = lower
+            .trim_start_matches(['<', '/'])
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+
+        if self.markup.hidden_depth > 0 {
+            match (name.as_str(), is_closing) {
+                ("details", false) => self.markup.hidden_depth += 1,
+                ("details", true) => {
+                    self.markup.hidden_depth -= 1;
+                    if self.markup.hidden_depth == 0 {
+                        self.markup.details.pop();
+                        self.markup.is_after_details = true;
+                    }
+                }
+                _ => {}
             }
             return;
         }
 
-        if let Some(summary_start) = lower.find("<summary") {
-            let Some(content_start) = raw[summary_start..].find('>') else {
-                self.in_summary = true;
+        match (name.as_str(), is_closing) {
+            ("details", false) => {
+                self.finish_line();
+                self.markup.is_after_details = false;
+                self.markup.details.push(has_flag(&lower, "open"));
+            }
+            ("details", true) => {
+                self.finish_line();
+                self.markup.details.pop();
+                self.markup.is_after_details = true;
+            }
+            ("summary", false) => {
+                self.finish_line();
+                self.markup.in_summary = true;
+                let marker = if self.markup.details.last() == Some(&false) {
+                    "▸ "
+                } else {
+                    "▾ "
+                };
                 self.append(
-                    "▾ ",
+                    marker,
                     Style::default()
                         .fg(self.theme.accent)
                         .add_modifier(Modifier::BOLD),
                 );
-                return;
-            };
-            let content_start = summary_start + content_start + 1;
-            if let Some(content_end) = lower[content_start..].find("</summary>")
-            {
-                let text = strip_html(
-                    &raw[content_start..content_start + content_end],
-                );
-                self.append(
-                    format!("▾ {text}"),
-                    Style::default()
-                        .fg(self.theme.heading)
-                        .add_modifier(Modifier::BOLD),
-                );
-                self.finish_line();
-                return;
             }
-            self.in_summary = true;
-            self.append(
-                "▾ ",
-                Style::default()
-                    .fg(self.theme.accent)
-                    .add_modifier(Modifier::BOLD),
-            );
+            ("summary", true) => {
+                self.markup.in_summary = false;
+                self.finish_line();
+                if self.markup.details.last() == Some(&false) {
+                    self.markup.hidden_depth = 1;
+                }
+            }
+            ("br", _) => self.finish_line(),
+            ("img", false) => self.html_image(tag),
+            _ => {}
+        }
+    }
+
+    /// Attachments dropped into a comment often arrive as raw `<img>` tags,
+    /// which become images. One without alt text is decoration, and one in a
+    /// summary is part of a one-line label, so it reads as its alt text.
+    fn html_image(&mut self, tag: &str) {
+        let alt = attribute(tag, "alt").unwrap_or_default();
+        if alt.trim().is_empty() {
             return;
         }
 
-        if lower.contains("</summary") {
-            self.in_summary = false;
-            self.finish_line();
-            return;
-        }
-        if lower.trim().starts_with("<details")
-            || lower.trim().starts_with("</details")
-        {
+        if self.markup.in_summary {
+            self.append_current(alt);
             return;
         }
 
-        let text = strip_html(raw);
-        for (index, line) in text.lines().enumerate() {
+        if let Some(url) = attribute(tag, "src") {
+            self.push_image(url, alt);
+        }
+    }
+
+    fn html_text(&mut self, text: &str) {
+        if self.markup.hidden_depth > 0 {
+            return;
+        }
+
+        let text = decode_entities(text);
+        for (index, piece) in text.split('\n').enumerate() {
             if index > 0 {
                 self.finish_line();
             }
-            self.append_current(line.to_string());
+
+            // A tag's own indentation is not text, and neither is the space
+            // left after a dropped icon at the start of a line.
+            let is_line_start = self
+                .current
+                .spans
+                .last()
+                .is_none_or(|span| span.content.ends_with(' '));
+            let piece = if is_line_start {
+                piece.trim_start()
+            } else {
+                piece
+            };
+            if !piece.trim().is_empty() {
+                self.append_current(piece.to_string());
+            }
         }
     }
 
     fn event(&mut self, event: Event<'_>) {
+        let is_html = matches!(event, Event::Html(_) | Event::InlineHtml(_));
+        if self.markup.hidden_depth > 0 && !is_html {
+            return;
+        }
+
         match event {
             Event::Start(tag) => self.start_tag(tag),
             Event::End(tag) => self.end_tag(tag),
@@ -591,31 +689,6 @@ fn image_link(text: &str) -> Option<String> {
     is_image.then(|| url.to_string())
 }
 
-/// Source URL and alt text of every `<img>` in a raw HTML chunk.
-fn img_tags(raw: &str) -> Vec<(String, String)> {
-    let lower = raw.to_ascii_lowercase();
-    let mut tags = Vec::new();
-    let mut cursor = 0;
-
-    while let Some(offset) = lower[cursor..].find("<img") {
-        let start = cursor + offset;
-        let end = lower[start..]
-            .find('>')
-            .map_or(raw.len(), |offset| start + offset);
-        cursor = end.max(start + 4);
-
-        let Some(url) = attribute(&raw[start..end], "src") else {
-            continue;
-        };
-        tags.push((
-            url,
-            attribute(&raw[start..end], "alt").unwrap_or_default(),
-        ));
-    }
-
-    tags
-}
-
 /// Lowercasing is byte-length preserving for ASCII, so offsets found in the
 /// lowered copy index the original safely.
 fn attribute(tag: &str, name: &str) -> Option<String> {
@@ -745,23 +818,21 @@ fn push_span(
     }
 }
 
-fn strip_html(raw: &str) -> String {
-    let mut text = String::new();
-    let mut in_tag = false;
-    for character in raw.chars() {
-        match character {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => text.push(character),
-            _ => {}
-        }
-    }
+fn decode_entities(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
-        .replace("&amp;", "&")
         .replace("&quot;", "\"")
-        .trim()
-        .to_string()
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+}
+
+/// Whether a lowercased tag carries a bare attribute such as `open`.
+fn has_flag(tag: &str, name: &str) -> bool {
+    tag.trim_start_matches('<')
+        .trim_end_matches(['>', '/'])
+        .split_whitespace()
+        .skip(1)
+        .any(|word| word == name || word.starts_with(&format!("{name}=")))
 }
 
 #[cfg(test)]
@@ -858,7 +929,7 @@ fn main() {
 
     #[test]
     fn renders_gfm_details_tasks_and_diff_blocks() {
-        let markdown = r"<details>
+        let markdown = r"<details open>
 <summary>Proposed fix</summary>
 
 - [x] handled
@@ -876,6 +947,54 @@ fn main() {
         assert!(text.contains("┌─ diff"));
         assert!(text.contains("│ -old"));
         assert!(text.contains("│ +new"));
+    }
+
+    /// Review bots lean on markup GitHub hides: comments, closed details, and
+    /// icons beside text. What is left is what the web page shows.
+    #[test]
+    fn keeps_closed_details_icons_and_comments_out_of_the_text() {
+        let markdown = r#"<!-- generated -->
+
+**<picture><img src="https://x.dev/amber.svg" height="16" alt=""></picture> Minor** · Quick win
+
+The finding.
+
+<details>
+<summary><img src="https://x.dev/bot.svg" height="16" alt=""> Prompt to fix</summary>
+<dl><dd>
+
+```
+hidden prompt
+```
+
+<details>
+<summary>Nested</summary>
+nested body
+</details>
+</dd></dl>
+</details>
+<details>
+<summary><img src="https://x.dev/minor.svg" height="16" alt="Minor"> 1</summary>
+hidden list
+</details>
+
+✅ Addressed
+<!-- multi
+line -->"#;
+
+        assert_eq!(
+            rows(markdown, 80),
+            [
+                "Minor · Quick win",
+                "",
+                "The finding.",
+                "",
+                "▸ Prompt to fix",
+                "▸ Minor 1",
+                "",
+                "✅ Addressed",
+            ]
+        );
     }
 
     #[test]
