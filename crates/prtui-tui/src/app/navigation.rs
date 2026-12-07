@@ -2,7 +2,7 @@
 
 use super::action::{Motion, Threads};
 use super::{App, Card, Draft, Effect, Mode, Pane};
-use crate::layout::rows::Rows;
+use crate::layout::rows::{Rows, ThreadState};
 use crate::layout::tree::Row as TreeNode;
 use crate::layout::{Layout, rows};
 use crate::vim::step;
@@ -31,23 +31,65 @@ impl App {
             return;
         }
 
-        let Some(card) = self.navigation.focused_card.as_ref() else {
+        if self.navigation.focused_card.is_none() {
             self.expand_step();
-            return;
-        };
-
-        if self.navigation.expanded_card.as_ref() == Some(card) {
-            self.navigation.expanded_card = None;
-            self.navigation.card_line = 0;
             return;
         }
 
-        self.navigation.expanded_card = Some(card.clone());
+        self.toggle_fold(layout);
+    }
 
-        // The conversation this just unfolded is not in the drawn row list, so
-        // the room it needs has to be measured against a fresh one.
+    pub(super) fn toggle_fold(&mut self, layout: &Layout) {
+        let Some(card) = self.navigation.focused_card.clone() else {
+            return;
+        };
+
+        let is_open = !self.is_card_open(&card);
+        self.set_fold(card, is_open, layout);
+    }
+
+    pub(super) fn fold_focused(&mut self, is_open: bool, layout: &Layout) {
+        let Some(card) = self.navigation.focused_card.clone() else {
+            return;
+        };
+
+        self.set_fold(card, is_open, layout);
+    }
+
+    pub(super) fn fold_all(&mut self, is_open: bool, layout: &Layout) {
+        for stop in layout.rows.stops() {
+            self.navigation.folds.set(stop.card.clone(), is_open);
+        }
+        if !is_open {
+            self.navigation.card_line = 0;
+        }
+
         let rows = layout.rebuild_rows(self.view());
-        self.reveal_card(&rows, layout.diff_viewport());
+        self.keep_in_view(&rows, layout.diff_viewport());
+    }
+
+    fn set_fold(&mut self, card: Card, is_open: bool, layout: &Layout) {
+        self.navigation.folds.set(card, is_open);
+        if !is_open {
+            self.navigation.card_line = 0;
+        }
+
+        // The drawn rows predate the fold.
+        let rows = layout.rebuild_rows(self.view());
+        if is_open {
+            self.reveal_card(&rows, layout.diff_viewport());
+        } else {
+            self.keep_in_view(&rows, layout.diff_viewport());
+        }
+    }
+
+    pub(super) fn is_card_open(&self, card: &Card) -> bool {
+        let is_settled = card
+            .thread()
+            .and_then(|id| self.thread(id))
+            .is_some_and(|thread| ThreadState::of(thread).is_settled());
+
+        self.navigation.folds.is_open(card, is_settled)
     }
 
     pub(super) fn focus_files(&mut self) {
@@ -361,6 +403,12 @@ impl App {
     fn move_diff_stop(&mut self, direction: isize, layout: &Layout) -> bool {
         let rows = &layout.rows;
         let stops = rows.stops_at(self.navigation.cursor);
+
+        // A resolve or refetch can fold the card under the cursor.
+        if let Some(card) = &self.navigation.focused_card {
+            let last = rows.card_height(card).saturating_sub(1);
+            self.navigation.card_line = self.navigation.card_line.min(last);
+        }
 
         if direction > 0 {
             if let Some(focused) = self.navigation.focused_card.as_ref() {

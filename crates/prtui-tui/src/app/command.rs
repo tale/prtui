@@ -207,6 +207,36 @@ pub const COMMANDS: &[Command] = &[
         build: |_| Action::Activate,
     },
     Command {
+        name: "toggle-fold",
+        group: "read",
+        summary: "fold or unfold the thread",
+        build: |_| Action::ToggleFold,
+    },
+    Command {
+        name: "open-fold",
+        group: "read",
+        summary: "unfold the thread",
+        build: |_| Action::OpenFold,
+    },
+    Command {
+        name: "close-fold",
+        group: "read",
+        summary: "fold the thread",
+        build: |_| Action::CloseFold,
+    },
+    Command {
+        name: "open-all-folds",
+        group: "read",
+        summary: "unfold every thread in the file",
+        build: |_| Action::OpenAllFolds,
+    },
+    Command {
+        name: "close-all-folds",
+        group: "read",
+        summary: "fold every thread in the file",
+        build: |_| Action::CloseAllFolds,
+    },
+    Command {
         name: "expand-down",
         group: "read",
         summary: "reveal hidden lines downward",

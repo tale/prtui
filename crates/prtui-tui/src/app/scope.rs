@@ -302,7 +302,6 @@ impl App {
         self.blobs.clear();
         self.fetching.clear();
         self.deferred = None;
-        self.navigation.expanded_card = None;
 
         let index = path
             .and_then(|path| {

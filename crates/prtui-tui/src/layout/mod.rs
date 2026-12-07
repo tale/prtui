@@ -463,7 +463,7 @@ fn build_rows(app: AppView<'_>, diff: Rect, gaps: &[Gap]) -> Rows {
         open.patch,
         open.threads,
         RowView {
-            expanded: app.expanded_card,
+            folds: app.focus().folds,
             width: diff.width as usize,
             theme: app.theme(),
             drafts: &open.drafts,

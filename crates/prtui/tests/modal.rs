@@ -882,7 +882,7 @@ fn the_reference_opens_scrolls_and_closes() {
 /// Hidden lines open from `↵` and the whole file from `E`, so `z` is not a
 /// prefix any more and waits for nothing.
 #[test]
-fn e_expands_the_file_and_z_is_unbound() {
+fn e_expands_the_file_and_z_starts_a_fold() {
     let keymap = &mut Keymap::default();
     let press = |keymap: &mut Keymap, c: char| {
         keymap.resolve(
@@ -892,7 +892,8 @@ fn e_expands_the_file_and_z_is_unbound() {
     };
 
     assert_eq!(press(keymap, 'E'), Resolution::Action(Action::ExpandFile));
-    assert_eq!(press(keymap, 'z'), Resolution::Unbound);
+    assert_eq!(press(keymap, 'z'), Resolution::Pending);
+    assert_eq!(press(keymap, 'a'), Resolution::Action(Action::ToggleFold));
 
     // A lone `g` waits for its second key, and an unbound one drops the chord.
     assert_eq!(press(keymap, 'g'), Resolution::Pending);
@@ -933,6 +934,7 @@ fn normal_movement_visits_threads_between_source_lines() {
         &first.path,
         vec![first.clone(), second.clone()],
     );
+    press(&mut app, "zM");
     let anchor = app.view().cursor;
 
     press(&mut app, "j");
@@ -952,25 +954,48 @@ fn normal_movement_visits_threads_between_source_lines() {
     assert_eq!(focused_thread(&app), Some(&*second.id));
 }
 
-#[test]
-fn enter_toggles_the_focused_thread() {
-    let mut app = load();
-    let thread = park_on_unresolved_thread(&mut app);
-    press(&mut app, "j");
-    assert_eq!(focused_thread(&app), Some(&*thread.id));
+fn park_on_open_and_resolved_threads(app: &mut App) -> (Card, Card) {
+    let open = park_on_unresolved_thread(app);
+    let mut resolved = open.clone();
+    resolved.id = "resolved-thread".into();
+    resolved.is_resolved = true;
+    set_threads_for_path(app, &open.path, vec![open.clone(), resolved.clone()]);
 
+    (Card::Thread(open.id), Card::Thread(resolved.id))
+}
+
+#[test]
+fn threads_fold_by_state_until_toggled() {
+    let mut app = load();
+    let (open, resolved) = park_on_open_and_resolved_threads(&mut app);
+    assert!(app.view().is_card_open(&open));
+    assert!(!app.view().is_card_open(&resolved));
+
+    press(&mut app, "j");
     let mut input = InputRouter::default();
     send(&mut input, &mut app, KeyCode::Enter.into());
-    assert_eq!(
-        app.view()
-            .expanded_card
-            .and_then(Card::thread)
-            .map(|id| &**id),
-        Some(&*thread.id)
-    );
+    assert!(!app.view().is_card_open(&open));
 
-    send(&mut input, &mut app, KeyCode::Enter.into());
-    assert!(app.view().expanded_card.is_none());
+    press(&mut app, "za");
+    assert!(app.view().is_card_open(&open));
+
+    press(&mut app, "zc");
+    press(&mut app, "R");
+    assert!(app.view().is_card_open(&open), "resolving resets the fold");
+}
+
+#[test]
+fn fold_all_covers_every_thread_in_the_file() {
+    let mut app = load();
+    let (open, resolved) = park_on_open_and_resolved_threads(&mut app);
+
+    press(&mut app, "zM");
+    assert!(!app.view().is_card_open(&open));
+    assert!(!app.view().is_card_open(&resolved));
+
+    press(&mut app, "zR");
+    assert!(app.view().is_card_open(&open));
+    assert!(app.view().is_card_open(&resolved));
 }
 
 #[test]
@@ -987,8 +1012,6 @@ fn movement_walks_every_line_of_an_expanded_thread() {
     let card = Card::Thread(thread.id.clone());
 
     press(&mut app, "j");
-    let mut input = InputRouter::default();
-    send(&mut input, &mut app, KeyCode::Enter.into());
     let height = layout_of(&app).rows.card_height(&card);
     assert!(height > 40, "the whole conversation is drawn");
 
@@ -1001,7 +1024,7 @@ fn movement_walks_every_line_of_an_expanded_thread() {
     press(&mut app, "j");
     assert_eq!(app.view().cursor, anchor + 1);
     assert!(app.view().focused_card.is_none());
-    assert_eq!(app.view().expanded_card, Some(&card));
+    assert!(app.view().is_card_open(&card));
 
     press(&mut app, "k");
     assert_eq!(focused_thread(&app), Some(&*thread.id));
@@ -2977,14 +3000,10 @@ fn the_cursor_walks_drafts_like_any_other_card() {
     assert_eq!(app.view().cursor, row);
 
     press(&mut app, "j");
-    assert_eq!(
-        app.view().focused_card.cloned(),
-        Some(card),
-        "j steps back onto it"
-    );
+    assert_eq!(app.view().focused_card, Some(&card), "j steps back onto it");
 
     act(&mut app, &Action::Activate);
-    assert_eq!(app.view().expanded_card, app.view().focused_card);
+    assert!(!app.view().is_card_open(&card));
 }
 
 /// `}` walks what a review still owes an answer to, and an unsent note of the

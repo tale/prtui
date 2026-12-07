@@ -94,7 +94,7 @@ pub enum Pane {
 /// A thread is named by the id GitHub gave it and a draft by the local id it
 /// was filed under, since an unsent one has no other name. Both take the focus,
 /// both expand, and both answer to the same keys.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Card {
     Thread(Arc<str>),
     Draft(u64),
@@ -124,6 +124,24 @@ impl Card {
     }
 }
 
+/// Cards folded or unfolded by hand. The rest are open unless settled.
+#[derive(Debug, Default)]
+pub struct Folds(HashMap<Card, bool>);
+
+impl Folds {
+    pub fn is_open(&self, card: &Card, is_settled: bool) -> bool {
+        self.0.get(card).copied().unwrap_or(!is_settled)
+    }
+
+    fn set(&mut self, card: Card, is_open: bool) {
+        self.0.insert(card, is_open);
+    }
+
+    fn reset(&mut self, card: &Card) {
+        self.0.remove(card);
+    }
+}
+
 /// This is what a diff row needs to know that is not a property of the row
 /// itself, gathered once so the renderers take a value instead of reaching
 /// into the app for whatever they like.
@@ -134,7 +152,7 @@ pub struct Focus<'a> {
     pub pane: Pane,
     pub card: Option<&'a Card>,
     pub card_line: usize,
-    pub expanded: Option<&'a Card>,
+    pub folds: &'a Folds,
     pub query: Option<Query<'a>>,
 }
 
@@ -153,16 +171,8 @@ impl Focus<'_> {
         self.card_line == 0 && self.card.is_some_and(|card| card.is_thread(id))
     }
 
-    pub fn is_thread_expanded(&self, id: &str) -> bool {
-        self.expanded.is_some_and(|card| card.is_thread(id))
-    }
-
     pub fn is_draft_focused(&self, id: u64) -> bool {
         self.card_line == 0 && self.card.is_some_and(|card| card.is_draft(id))
-    }
-
-    pub fn is_draft_expanded(&self, id: u64) -> bool {
-        self.expanded.is_some_and(|card| card.is_draft(id))
     }
 
     /// Byte ranges of the active query within one line of the diff.
@@ -359,7 +369,7 @@ struct NavigationState {
     tree_directory: Option<Arc<str>>,
     cursor: usize,
     focused_card: Option<Card>,
-    expanded_card: Option<Card>,
+    folds: Folds,
     /// 0 is the summary, then one per body row.
     card_line: usize,
     diff_scroll: usize,
@@ -384,7 +394,7 @@ impl Default for NavigationState {
             tree_directory: None,
             cursor: 0,
             focused_card: None,
-            expanded_card: None,
+            folds: Folds::default(),
             card_line: 0,
             diff_scroll: 0,
             pane: Pane::Files,
@@ -962,7 +972,7 @@ impl App {
             pane: self.navigation.pane,
             card: self.navigation.focused_card.as_ref(),
             card_line: self.navigation.card_line,
-            expanded: self.navigation.expanded_card.as_ref(),
+            folds: &self.navigation.folds,
             query: self.live_query(),
         }
     }
@@ -1397,6 +1407,11 @@ impl App {
                 self.toggle_overview_fold(layout);
             }
             Action::Activate => self.activate(layout),
+            Action::ToggleFold => self.toggle_fold(layout),
+            Action::OpenFold => self.fold_focused(true, layout),
+            Action::CloseFold => self.fold_focused(false, layout),
+            Action::OpenAllFolds => self.fold_all(true, layout),
+            Action::CloseAllFolds => self.fold_all(false, layout),
             Action::LeaveThread => self.set_focus(None),
             Action::FocusFiles => self.focus_files(),
             Action::FocusDiff => self.focus_diff(),
