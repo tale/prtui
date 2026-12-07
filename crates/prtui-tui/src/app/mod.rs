@@ -1152,19 +1152,23 @@ impl App {
     /// A conversation names itself, code names the file at the head commit,
     /// and anything else names the pull request. The commit is what makes it a
     /// permalink: a branch moves out from under one.
-    fn permalink(&self) -> Link {
-        if let Some(link) = self.comment_link() {
+    fn permalink(&self, layout: &Layout) -> Link {
+        if let Some(link) = self.comment_link(layout) {
             return link;
         }
 
         self.code_link().unwrap_or(Link::PullRequest)
     }
 
-    fn comment_link(&self) -> Option<Link> {
-        let id = self.navigation.focused_card.as_ref()?.thread()?;
-        let comment = self.thread(id)?.comments.first()?;
+    fn comment_link(&self, layout: &Layout) -> Option<Link> {
+        let card = self.navigation.focused_card.as_ref()?;
+        let comments = &self.thread(card.thread()?)?.comments;
+        let index = layout
+            .rows
+            .comment_at(card, self.navigation.card_line)
+            .unwrap_or(0);
 
-        comment.reply_target.clone().map(Link::Comment)
+        comments.get(index)?.reply_target.clone().map(Link::Comment)
     }
 
     fn code_link(&self) -> Option<Link> {
@@ -1203,18 +1207,22 @@ impl App {
         Some((*numbers.iter().min()?, *numbers.iter().max()?))
     }
 
-    /// The pull request itself, never the line under the cursor. A blob page
-    /// opened mid-review drops the reader out of the review; the page they
-    /// want is the one they are already reading.
-    fn open_link(&mut self) {
-        self.runtime.status = "opening the pull request".into();
-        self.runtime
-            .effects
-            .push(Effect::Errand(Errand::Open(Link::PullRequest)));
+    /// The comment under the cursor, or else the pull request. Never a blob
+    /// page, which drops the reader out of the review.
+    fn open_link(&mut self, layout: &Layout) {
+        let link = self.comment_link(layout);
+        self.runtime.status = if link.is_some() {
+            "opening the comment".into()
+        } else {
+            "opening the pull request".into()
+        };
+        self.runtime.effects.push(Effect::Errand(Errand::Open(
+            link.unwrap_or(Link::PullRequest),
+        )));
     }
 
-    fn yank_link(&mut self) {
-        let link = self.permalink();
+    fn yank_link(&mut self, layout: &Layout) {
+        let link = self.permalink(layout);
         self.runtime.status = "yanked link".into();
         self.runtime
             .effects
@@ -1482,8 +1490,8 @@ impl App {
                 self.navigation.overlay = Cursor::default();
                 self.navigation.overlay_match = None;
             }
-            Action::OpenInBrowser => self.open_link(),
-            Action::YankLink => self.yank_link(),
+            Action::OpenInBrowser => self.open_link(layout),
+            Action::YankLink => self.yank_link(layout),
             Action::YankPullRequest => self.yank_pull_request(),
             Action::StartCommandLine => self.start_command_line(),
             Action::RunCommandLine => self.run_command_line(layout),
