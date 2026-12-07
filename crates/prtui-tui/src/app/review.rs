@@ -418,6 +418,11 @@ impl App {
         }
 
         let is_resolved = !thread.is_resolved;
+
+        // The thread takes the fold its new state defaults to.
+        self.navigation.folds.reset(&Card::Thread(id.clone()));
+        self.navigation.card_line = 0;
+
         self.send(Request::Resolve {
             thread_id: id,
             is_resolved,

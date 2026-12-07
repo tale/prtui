@@ -11,7 +11,7 @@ use crate::app::keymap::Reference;
 use crate::app::mode::Mode;
 use crate::app::review::ReviewEvent;
 use crate::app::search::Query;
-use crate::app::{Focus, OpenFile, Pane, Target, View as AppView};
+use crate::app::{Card, Focus, OpenFile, Pane, Target, View as AppView};
 use crate::commits;
 use crate::expand::Gap;
 use crate::layout::rows::{self, BodyRow, GUTTER, Row, ThreadState};
@@ -765,7 +765,7 @@ fn draft_line(
     let indent = card_indent(width);
     let card_width = width.saturating_sub(indent);
     let is_focused = focus.is_draft_focused(draft.id);
-    let is_expanded = focus.is_draft_expanded(draft.id);
+    let is_expanded = focus.folds.is_open(&Card::Draft(draft.id), false);
 
     let label = if draft.is_file_level() {
         "file note"
@@ -843,7 +843,9 @@ fn summary_line(
     let indent = card_indent(width);
     let card_width = width.saturating_sub(indent);
     let is_focused = focus.is_thread_focused(&thread.id);
-    let is_expanded = focus.is_thread_expanded(&thread.id);
+    let is_expanded = focus
+        .folds
+        .is_open(&Card::Thread(thread.id.clone()), state.is_settled());
 
     // Settled threads are history beside the open ones stacked with them, so
     // they read back rather than competing for the eye. The marker keeps its
@@ -1524,6 +1526,8 @@ fn draw_bottom_bar(
     }
 
     let exit_label = exit_hint.label();
+    let is_card_open =
+        app.focused_card.is_some_and(|card| app.is_card_open(card));
     let keys: &[(&str, &str)] = match (app.mode, app.pane) {
         (Mode::Visual, _) if app.local_root().is_some() => {
             &[("j/k", "extend"), ("esc", "cancel")]
@@ -1626,28 +1630,14 @@ fn draw_bottom_bar(
         ],
         (Mode::Normal, Pane::Diff) if app.focused_draft().is_some() => &[
             ("j/k", "move"),
-            (
-                "↵",
-                if app.expanded_card.is_some() {
-                    "collapse"
-                } else {
-                    "expand"
-                },
-            ),
+            ("↵", if is_card_open { "collapse" } else { "expand" }),
             ("c", "edit"),
             ("d", "discard"),
             ("esc", "code"),
         ],
         (Mode::Normal, Pane::Diff) if app.focused_card.is_some() => &[
             ("j/k", "move"),
-            (
-                "↵",
-                if app.expanded_card.is_some() {
-                    "collapse"
-                } else {
-                    "expand"
-                },
-            ),
+            ("↵", if is_card_open { "collapse" } else { "expand" }),
             ("c", "reply"),
             ("R", "resolve"),
             ("esc", "code"),

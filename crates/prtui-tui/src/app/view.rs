@@ -38,7 +38,6 @@ pub struct View<'a> {
     pub selected_file: usize,
     pub cursor: usize,
     pub focused_card: Option<&'a Card>,
-    pub expanded_card: Option<&'a Card>,
     pub card_line: usize,
     pub diff_scroll: usize,
     pub pane: Pane,
@@ -70,7 +69,6 @@ impl<'a> View<'a> {
             selected_file: app.navigation.selected_file,
             cursor: app.navigation.cursor,
             focused_card: app.navigation.focused_card.as_ref(),
-            expanded_card: app.navigation.expanded_card.as_ref(),
             card_line: app.navigation.card_line,
             diff_scroll: app.navigation.diff_scroll,
             pane: app.navigation.pane,
@@ -156,6 +154,10 @@ impl<'a> View<'a> {
 
     pub fn tree_row(self, index: usize) -> Option<TreeRow<'a>> {
         self.app.tree_row(index)
+    }
+
+    pub fn is_card_open(self, card: &Card) -> bool {
+        self.app.is_card_open(card)
     }
 
     pub fn focus(self) -> Focus<'a> {

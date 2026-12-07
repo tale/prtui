@@ -12,8 +12,8 @@
 //! length depends on how its markdown wraps — that content is rendered here
 //! because its row count is a layout fact.
 
-use crate::app::Card;
 use crate::app::draft::Draft;
+use crate::app::{Card, Folds};
 use crate::expand::Gap;
 use crate::renderer::Theme;
 use crate::renderer::markdown::{self, Block as MarkdownBlock};
@@ -137,7 +137,7 @@ enum Class {
 /// What laying a file out needs from app state.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
-    pub expanded: Option<&'a Card>,
+    pub folds: &'a Folds,
     pub width: usize,
     pub theme: Theme,
     /// Pending notes on this file, in the order the view indexes them.
@@ -561,9 +561,12 @@ impl Builder<'_> {
     }
 
     fn is_expanded(&self, thread: usize) -> bool {
+        let review = &self.threads[thread];
+        let card = Card::Thread(review.id.clone());
+
         self.view
-            .expanded
-            .is_some_and(|card| card.is_thread(&self.threads[thread].id))
+            .folds
+            .is_open(&card, ThreadState::of(review).is_settled())
     }
 
     /// The run of hidden lines that ends where `source` begins, if one does.
@@ -620,7 +623,7 @@ impl Builder<'_> {
 
         self.push_card(Card::Draft(pending.id), Row::Draft { draft });
 
-        if !view.expanded.is_some_and(|card| card.is_draft(pending.id)) {
+        if !view.folds.is_open(&Card::Draft(pending.id), false) {
             return;
         }
 
@@ -993,7 +996,7 @@ mod tests {
             &file,
             &threads,
             View {
-                expanded: None,
+                folds: &Folds::default(),
                 width: 80,
                 theme: Theme::dark(),
                 drafts: &[],

@@ -189,7 +189,7 @@ fn focus_card_at(app: &mut App, card: &Card, area: Rect) {
 fn expand_card(app: &mut App, card: &Card) {
     let area = Rect::new(0, 0, 100, 20);
     focus_card_at(app, card, area);
-    if app.view().expanded_card != Some(card) {
+    if !app.view().is_card_open(card) {
         act_at(app, &Action::Activate, area);
     }
 }
@@ -672,6 +672,7 @@ fn unfolding_a_card_makes_room_for_its_conversation() {
     set_threads_for_path(&mut app, &thread.path, vec![thread.clone()]);
 
     press(&mut app, "}");
+    act(&mut app, &Action::CloseAllFolds);
     act(&mut app, &Action::Activate);
 
     let layout = layout_of(&app);
@@ -775,6 +776,7 @@ fn multiple_threads_on_one_line_render_as_one_group() {
     }
     set_threads_for_path(&mut app, &base.path, threads.clone());
     show_thread(&mut app, &threads[0]);
+    act(&mut app, &Action::CloseAllFolds);
 
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
     terminal
@@ -1299,7 +1301,7 @@ fn a_saved_draft_shows_its_body_under_the_line() {
 
     let rendered = draw(&app);
     assert!(
-        rendered.contains("draft  needs a guard"),
+        rendered.contains("needs a guard"),
         "the body is on screen:\n{rendered}"
     );
     assert!(
@@ -1954,10 +1956,10 @@ fn composing_paints_the_rows_the_comment_will_cover() {
     assert_eq!(background(&app), plain, "and released when it closes");
 }
 
-/// A note is a card like any other: the cursor lands on it, enter opens it, and
+/// A note is a card like any other: the cursor lands on it, enter folds it, and
 /// the whole body reads back on the diff instead of one truncated line.
 #[test]
-fn a_draft_expands_into_its_whole_body() {
+fn a_draft_shows_its_whole_body_until_folded() {
     let mut app = load();
     focus_pane(&mut app, Pane::Diff);
 
@@ -1975,18 +1977,18 @@ fn a_draft_expands_into_its_whole_body() {
         Some(Card::Draft(app.view().drafts[0].id))
     );
 
+    let expanded = draw(&app);
+    assert!(expanded.contains("first line"));
+    assert!(expanded.contains("last line"));
+    assert!(expanded.contains("file note"));
+
+    act(&mut app, &Action::Activate);
     let collapsed = draw(&app);
     assert!(collapsed.contains("first line"));
     assert!(
         !collapsed.contains("last line"),
         "a collapsed card shows one line of the note"
     );
-
-    act(&mut app, &Action::Activate);
-    let expanded = draw(&app);
-    assert!(expanded.contains("first line"));
-    assert!(expanded.contains("last line"));
-    assert!(expanded.contains("file note"));
 }
 
 /// The only way back to a note about the whole file: it hangs under no line, so
