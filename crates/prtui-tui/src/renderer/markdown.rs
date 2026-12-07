@@ -728,17 +728,10 @@ fn code_rows(
 
     for spans in lines {
         let flat = Flattened::new(spans, false);
-        let ranges: Vec<Range<usize>> = if flat.text.is_empty() {
-            std::iter::once(0..0).collect()
-        } else {
-            wrap::fragments(&flat.text, budget)
-                .into_iter()
-                .map(|fragment| fragment.start..fragment.end)
-                .collect()
-        };
-
-        for range in ranges {
-            let mut row = vec![Span::styled(" ", background)];
+        for fragment in wrap::fragments(&flat.text, budget) {
+            let range = fragment.start..fragment.end;
+            let pad = " ".repeat(1 + fragment.indent);
+            let mut row = vec![Span::styled(pad, background)];
             row.extend(
                 flat.row(&range)
                     .into_iter()
@@ -959,18 +952,23 @@ fn wrap_line(line: StyledLine, width: usize) -> Vec<Line<'static>> {
         return Vec::new();
     }
 
-    let ranges: Vec<Range<usize>> = if line.preserve_whitespace {
-        wrap::fragments(&flat.text, width)
-            .into_iter()
-            .map(|fragment| fragment.start..fragment.end)
-            .collect()
-    } else {
-        wrap::folds(&flat.text, width)
-    };
+    if !line.preserve_whitespace {
+        return wrap::folds(&flat.text, width)
+            .iter()
+            .map(|range| Line::from(flat.row(range)))
+            .collect();
+    }
 
-    ranges
-        .iter()
-        .map(|range| Line::from(flat.row(range)))
+    wrap::fragments(&flat.text, width)
+        .into_iter()
+        .map(|fragment| {
+            let mut row = Vec::new();
+            if fragment.indent > 0 {
+                row.push(Span::raw(" ".repeat(fragment.indent)));
+            }
+            row.extend(flat.row(&(fragment.start..fragment.end)));
+            Line::from(row)
+        })
         .collect()
 }
 

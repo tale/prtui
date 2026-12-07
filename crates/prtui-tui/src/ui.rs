@@ -595,7 +595,10 @@ fn code_line<'a>(
         ));
         spans.push(Span::styled(sigil, Style::default().bg(bg).fg(theme.dim)));
     } else {
-        spans.push(Span::styled(" ".repeat(GUTTER), Style::default().bg(bg)));
+        spans.push(Span::styled(
+            " ".repeat(GUTTER + fragment.indent),
+            Style::default().bg(bg),
+        ));
     }
 
     let colored: Vec<Piece> =
@@ -617,7 +620,7 @@ fn code_line<'a>(
             }],
         };
 
-    let mut used = GUTTER;
+    let mut used = GUTTER + fragment.indent;
     for piece in split_by_matches(colored, &focus.matches(&line.text)) {
         // Syntax runs and search hits span the whole line; this row shows one
         // slice of it, so each run is trimmed to what falls inside the fragment.
@@ -633,7 +636,7 @@ fn code_line<'a>(
         let (text, display_width) = clip_text_to_budget(
             source,
             width.saturating_sub(used),
-            fragment.column + used - GUTTER,
+            fragment.column + used - GUTTER - fragment.indent,
         );
         if text.is_empty() {
             break;
