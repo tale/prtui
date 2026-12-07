@@ -35,10 +35,10 @@ impl App {
             self.expand_step();
             return;
         };
-        self.navigation.thread_scroll = 0;
 
         if self.navigation.expanded_card.as_ref() == Some(card) {
             self.navigation.expanded_card = None;
+            self.navigation.card_line = 0;
             return;
         }
 
@@ -213,34 +213,6 @@ impl App {
 
         let viewport = layout.diff_viewport();
 
-        // An open conversation captures the cursor while it still has something
-        // to scroll. Once it runs out the motion carries on into the diff, so
-        // the pane reads as one list and a short conversation never swallows a
-        // keypress. Visual mode overrides all of it, since a selection is being
-        // extended over code. A line number is not a scroll offset either, so
-        // it addresses the file however the cursor is parked.
-        if self.navigation.mode != Mode::Visual
-            && self.navigation.expanded_card.is_some()
-            && !matches!(motion, Motion::Line(_))
-        {
-            let limit = layout.rows.body_limit();
-            let target = step(
-                motion,
-                self.navigation.thread_scroll,
-                limit + 1,
-                viewport,
-            );
-
-            // `gg` and `G` mean the ends of the conversation, not the ends of
-            // the file, so they stay inside it even when nothing moves.
-            if target != self.navigation.thread_scroll
-                || matches!(motion, Motion::Top | Motion::Bottom)
-            {
-                self.navigation.thread_scroll = target;
-                return;
-            }
-        }
-
         if self.navigation.mode == Mode::Visual {
             self.navigation.cursor = match motion {
                 Motion::Line(number) => self.row_of_line(number),
@@ -387,10 +359,15 @@ impl App {
     }
 
     fn move_diff_stop(&mut self, direction: isize, layout: &Layout) -> bool {
-        let stops = layout.rows.stops_at(self.navigation.cursor);
+        let rows = &layout.rows;
+        let stops = rows.stops_at(self.navigation.cursor);
 
         if direction > 0 {
             if let Some(focused) = self.navigation.focused_card.as_ref() {
+                if self.navigation.card_line + 1 < rows.card_height(focused) {
+                    self.navigation.card_line += 1;
+                    return true;
+                }
                 if let Some(position) =
                     stops.iter().position(|stop| stop.card == *focused)
                     && let Some(next) = stops.get(position + 1)
@@ -418,17 +395,18 @@ impl App {
         }
 
         if let Some(focused) = self.navigation.focused_card.as_ref() {
-            if let Some(position) =
-                stops.iter().position(|stop| stop.card == *focused)
-            {
-                if position > 0 {
-                    self.set_focus(Some(stops[position - 1].card.clone()));
-                } else {
-                    self.set_focus(None);
-                }
+            if self.navigation.card_line > 0 {
+                self.navigation.card_line -= 1;
                 return true;
             }
-            self.set_focus(None);
+
+            let position = stops.iter().position(|stop| stop.card == *focused);
+            match position.and_then(|position| position.checked_sub(1)) {
+                Some(previous) => {
+                    self.focus_last_line(stops[previous].card.clone(), rows);
+                }
+                None => self.set_focus(None),
+            }
             return true;
         }
 
@@ -436,9 +414,18 @@ impl App {
             return false;
         }
         self.navigation.cursor -= 1;
-        let previous = layout.rows.stops_at(self.navigation.cursor);
-        self.set_focus(previous.last().map(|stop| stop.card.clone()));
+        match rows.stops_at(self.navigation.cursor).last() {
+            Some(stop) => self.focus_last_line(stop.card.clone(), rows),
+            None => self.set_focus(None),
+        }
         true
+    }
+
+    fn focus_last_line(&mut self, card: Card, rows: &Rows) {
+        let line = rows.card_height(&card).saturating_sub(1);
+
+        self.set_focus(Some(card));
+        self.navigation.card_line = line;
     }
 
     pub(super) fn jump_comment(
@@ -551,6 +538,7 @@ impl App {
         self.navigation.selection = None;
         self.navigation.cursor = row;
         self.set_focus(card);
+        self.navigation.card_line = 0;
 
         // A landing may have opened another file, whose rows the drawn layout
         // knows nothing about.
@@ -667,8 +655,7 @@ impl App {
 
     pub(super) fn set_focus(&mut self, focused: Option<Card>) {
         if self.navigation.focused_card != focused {
-            self.navigation.expanded_card = None;
-            self.navigation.thread_scroll = 0;
+            self.navigation.card_line = 0;
         }
         self.navigation.focused_card = focused;
     }
@@ -678,14 +665,12 @@ impl App {
         self.draft_by_id(self.navigation.focused_card.as_ref()?.draft()?)
     }
 
-    /// The row the cursor sits on: a focused thread's summary when one is
-    /// focused, otherwise the source line itself.
+    /// The row the cursor sits on.
     fn cursor_row(&self, rows: &Rows) -> usize {
-        let focused = self
-            .navigation
-            .focused_card
-            .as_ref()
-            .and_then(|card| rows.card_row(card));
+        let focused = self.navigation.focused_card.as_ref().and_then(|card| {
+            rows.card_row_at(card, self.navigation.card_line)
+                .or_else(|| rows.card_row(card))
+        });
 
         focused.unwrap_or_else(|| rows.code_row(self.navigation.cursor))
     }
@@ -694,9 +679,7 @@ impl App {
     /// needs below it.
     ///
     /// A card unfolds downwards, so one brought only just into view opens off
-    /// the foot of the pane: the reader would have to scroll it before reading
-    /// it, and while it is open the keys that scroll the pane are the ones it
-    /// takes for itself. A card that cannot fit open where it stands is
+    /// the foot of the pane. A card that cannot fit open where it stands is
     /// anchored near the top instead, with a little of the code it hangs under
     /// left above it.
     fn reveal_card(&mut self, rows: &Rows, viewport: usize) {
@@ -713,8 +696,7 @@ impl App {
             return;
         };
 
-        let needed =
-            height.max(rows::thread_window(viewport) + 1).min(viewport);
+        let needed = height.min(viewport);
 
         if row >= self.navigation.diff_scroll
             && row + needed <= self.navigation.diff_scroll + viewport

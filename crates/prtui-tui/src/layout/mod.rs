@@ -464,9 +464,7 @@ fn build_rows(app: AppView<'_>, diff: Rect, gaps: &[Gap]) -> Rows {
         open.threads,
         RowView {
             expanded: app.expanded_card,
-            scroll: app.thread_scroll,
             width: diff.width as usize,
-            window: rows::thread_window(diff.height as usize),
             theme: app.theme(),
             drafts: &open.drafts,
             gaps,

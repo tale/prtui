@@ -445,6 +445,14 @@ fn draw_diff(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
 
     let width = area.width as usize;
     let focus = app.focus();
+    let focused_body = focus
+        .card
+        .filter(|_| focus.card_line > 0)
+        .and_then(|card| layout.rows.card_row_at(card, focus.card_line))
+        .and_then(|row| match layout.rows.get(row) {
+            Some(Row::Body { index }) => Some(*index),
+            _ => None,
+        });
     let lines: Vec<Line<'_>> = layout
         .rows
         .window(app.diff_scroll, area.height as usize)
@@ -470,9 +478,12 @@ fn draw_diff(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
                 width,
                 theme,
             ),
-            Row::Body { index } => {
-                body_row(layout.rows.body(*index), width, theme)
-            }
+            Row::Body { index } => body_row(
+                layout.rows.body(*index),
+                focused_body == Some(*index),
+                width,
+                theme,
+            ),
         })
         .collect();
 
@@ -940,6 +951,7 @@ fn summary_tail(
 
 fn body_row(
     body: Option<&BodyRow>,
+    is_focused: bool,
     width: usize,
     theme: Theme,
 ) -> Line<'static> {
@@ -947,16 +959,13 @@ fn body_row(
         return Line::default();
     };
 
-    let (rail, color) = if body.is_thumb {
-        ("  ┃ ", theme.purple)
-    } else {
-        ("  │ ", theme.dim)
-    };
-
     let mut spans = body.spans.clone();
-    spans.insert(0, rows::card_span(rail, color, Modifier::empty(), theme));
+    spans.insert(
+        0,
+        rows::card_span("  │ ", theme.dim, Modifier::empty(), theme),
+    );
 
-    thread_card_line(card_indent(width), width, spans, theme, false)
+    thread_card_line(card_indent(width), width, spans, theme, is_focused)
 }
 
 fn comment_count(count: usize) -> String {

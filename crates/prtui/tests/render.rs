@@ -33,13 +33,6 @@ fn layout_of(app: &App) -> Layout {
     Layout::compute(FRAME, app.view())
 }
 
-/// How far the open conversation can scroll in a terminal of this size.
-fn thread_limit(app: &App, width: u16, height: u16) -> usize {
-    Layout::compute(Rect::new(0, 0, width, height), app.view())
-        .rows
-        .body_limit()
-}
-
 /// One key through the router, laid out the way the event loop lays it out.
 /// The router is threaded in because half-typed commands — a count prefix, a
 /// pending `g` — live in it across keys.
@@ -199,19 +192,6 @@ fn expand_card(app: &mut App, card: &Card) {
     if app.view().expanded_card != Some(card) {
         act_at(app, &Action::Activate, area);
     }
-}
-
-fn scroll_thread_to(app: &mut App, target: usize) {
-    let current = app.view().thread_scroll;
-    let motion = if current < target {
-        Motion::Down(target - current)
-    } else {
-        Motion::Up(current - target)
-    };
-    let layout = Layout::compute(Rect::new(0, 0, 100, 24), app.view());
-    app.apply(&Action::Move(motion), &layout);
-
-    assert_eq!(app.view().thread_scroll, target);
 }
 
 fn summary(app: &App) -> (usize, usize) {
@@ -633,7 +613,7 @@ fn collapsed_thread_summary_uses_rendered_gfm_text() {
 }
 
 #[test]
-fn expanded_thread_can_scroll_to_its_complete_conversation() {
+fn walking_an_expanded_thread_scrolls_to_its_end() {
     let mut app = load();
     let mut thread = fixture_threads()
         .into_iter()
@@ -643,118 +623,22 @@ fn expanded_thread_can_scroll_to_its_complete_conversation() {
         paragraphs(18, "Paragraph") + "TAIL CONTENT IS REACHABLE";
     set_threads_for_path(&mut app, &thread.path, vec![thread.clone()]);
     show_thread(&mut app, &thread);
-    expand_card(&mut app, &Card::Thread(thread.id.clone()));
+    let card = Card::Thread(thread.id.clone());
+    expand_card(&mut app, &card);
 
+    let area = Rect::new(0, 0, 100, 24);
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-    terminal
-        .draw(|frame| {
-            paint(frame, &app);
-        })
-        .unwrap();
-    let first_page = terminal.backend().to_string();
+    let draw = |terminal: &mut Terminal<TestBackend>, app: &App| {
+        terminal.draw(|frame| paint(frame, app)).unwrap();
+        terminal.backend().to_string()
+    };
 
-    let small_viewport_limit = thread_limit(&app, 100, 24);
-    assert!(small_viewport_limit > 0);
-    // The rail doubles as the scrollbar, so an overflowing conversation shows
-    // a thumb rather than stealing rows for a marker.
-    assert!(first_page.contains("┃"));
+    assert!(!draw(&mut terminal, &app).contains("TAIL CONTENT IS REACHABLE"));
 
-    scroll_thread_to(&mut app, small_viewport_limit);
-    terminal
-        .draw(|frame| {
-            paint(frame, &app);
-        })
-        .unwrap();
-    let last_page = terminal.backend().to_string();
+    let height = Layout::compute(area, app.view()).rows.card_height(&card);
+    act_at(&mut app, &Action::Move(Motion::Down(height - 1)), area);
 
-    assert!(last_page.contains("TAIL CONTENT IS REACHABLE"));
-    assert_eq!(rail_rows(&first_page), rail_rows(&last_page));
-
-    scroll_thread_to(&mut app, 0);
-    let mut large_terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
-    large_terminal
-        .draw(|frame| {
-            paint(frame, &app);
-        })
-        .unwrap();
-
-    // A taller terminal gives the conversation more room, so less of it is
-    // left to scroll through.
-    assert!(thread_limit(&app, 100, 40) < small_viewport_limit);
-    assert!(
-        large_terminal
-            .backend()
-            .to_string()
-            .contains("Paragraph 10")
-    );
-}
-
-#[test]
-fn long_reply_keeps_its_identity_visible_while_scrolling() {
-    let mut app = load();
-    let mut thread = fixture_threads()
-        .into_iter()
-        .find(|thread| !thread.is_resolved)
-        .unwrap();
-    thread.comments[0].body = "Opening comment.".into();
-    let mut reply = thread.comments[0].clone();
-    reply.author = "andyfeller".into();
-    reply.body = paragraphs(24, "Reply paragraph");
-    thread.comments.push(reply);
-    set_threads_for_path(&mut app, &thread.path, vec![thread.clone()]);
-    show_thread(&mut app, &thread);
-    expand_card(&mut app, &Card::Thread(thread.id.clone()));
-
-    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-    terminal
-        .draw(|frame| {
-            paint(frame, &app);
-        })
-        .unwrap();
-    assert!(thread_limit(&app, 100, 24) > 5);
-
-    scroll_thread_to(&mut app, 5);
-    terminal
-        .draw(|frame| {
-            paint(frame, &app);
-        })
-        .unwrap();
-    let rendered = terminal.backend().to_string();
-
-    assert!(rendered.contains("↳ @andyfeller"));
-    assert!(rendered.contains("· continued"));
-}
-
-/// How many rows the open conversation occupies, which must not change as it
-/// scrolls: a card that grows or shrinks under the cursor shifts the diff below
-/// it on every keystroke.
-fn rail_rows(rendered: &str) -> usize {
-    rendered
-        .lines()
-        .filter(|line| line.contains("│") || line.contains("┃"))
-        .count()
-}
-
-/// A conversation gives the cursor back once it has nothing left to scroll,
-/// so one motion walks code, cards and comments without a detour through esc.
-#[test]
-fn motion_leaves_a_conversation_that_cannot_scroll() {
-    let mut app = load();
-    let mut thread = fixture_threads()
-        .into_iter()
-        .find(|thread| !thread.is_resolved)
-        .unwrap();
-    thread.comments[0].body = "Short enough to need no scrolling.".into();
-    set_threads_for_path(&mut app, &thread.path, vec![thread.clone()]);
-    show_thread(&mut app, &thread);
-    expand_card(&mut app, &Card::Thread(thread.id.clone()));
-
-    let line = app.view().cursor;
-    press(&mut app, "j");
-
-    assert_eq!(app.view().expanded_card, None);
-    assert_eq!(app.view().focused_card, None);
-    assert_eq!(app.view().cursor, line + 1);
+    assert!(draw(&mut terminal, &app).contains("TAIL CONTENT IS REACHABLE"));
 }
 
 /// A jump crosses files, so the scroll it asks for has to be measured against
@@ -776,8 +660,7 @@ fn a_comment_jump_scrolls_the_card_it_landed_on_into_view() {
 }
 
 /// A conversation unfolds downwards, so one opened at the foot of the pane
-/// would open straight off it — and the keys that would scroll it back are the
-/// ones the open conversation takes for itself.
+/// would open straight off it and have to be scrolled before it could be read.
 #[test]
 fn unfolding_a_card_makes_room_for_its_conversation() {
     let mut app = load();
@@ -796,11 +679,8 @@ fn unfolding_a_card_makes_room_for_its_conversation() {
     let row = layout.rows.card_row(&card).expect("the card to be drawn");
 
     // Anchored near the top, with a little of the code it hangs under above it.
+    assert!(layout.rows.card_height(&card) > layout.diff_viewport());
     assert_eq!(row, app.view().diff_scroll + 3);
-    assert!(
-        row + layout.rows.card_height(&card)
-            <= app.view().diff_scroll + layout.diff_viewport()
-    );
 
     // Opening it again where it already fits leaves the pane where it is.
     let settled = app.view().diff_scroll;
