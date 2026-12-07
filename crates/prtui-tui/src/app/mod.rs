@@ -701,6 +701,16 @@ impl App {
                     true
                 }
             },
+            Message::PartialMeta { generation, meta } => {
+                // A refresh holding part of the conversations would hide the
+                // rest until it finished, so only the first load takes one.
+                if !self.runtime.loading.accepts_partial_meta(generation) {
+                    return false;
+                }
+
+                self.set_meta(*meta);
+                true
+            }
             Message::Summary {
                 generation,
                 outcome,

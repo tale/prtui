@@ -110,8 +110,15 @@ fn spawn_meta_fetch<P: Provider>(
     tx: mpsc::UnboundedSender<Message>,
 ) {
     tokio::spawn(async move {
+        let partial = tx.clone();
+        let progress = move |meta| {
+            let _ = partial.send(Message::App(AppMessage::PartialMeta {
+                generation,
+                meta: Box::new(meta),
+            }));
+        };
         let outcome = provider
-            .fetch_meta(&repo, number)
+            .fetch_meta(&repo, number, progress)
             .await
             .map(Box::new)
             .map_err(|err| err.to_string());
