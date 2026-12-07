@@ -161,40 +161,111 @@ pub fn next_page(headers: &HeaderMap) -> Result<Option<u32>> {
     ))
 }
 
-pub fn read_all<T: DeserializeOwned>(
+fn total_pages(headers: &HeaderMap) -> Result<Option<u32>> {
+    let Some(value) = headers.get("x-total-pages") else {
+        return Ok(None);
+    };
+    let value = value.to_str()?.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+
+    Ok(Some(
+        value.parse().context("invalid GitLab pagination header")?,
+    ))
+}
+
+const PAGE_CONCURRENCY: usize = 4;
+
+struct Page<T> {
+    items: Vec<T>,
+    next: Option<u32>,
+    total: Option<u32>,
+}
+
+fn read_page<T: DeserializeOwned>(
+    url: &str,
+    token: Option<&str>,
+    what: &str,
+) -> Result<Page<T>> {
+    let mut response = get(url, token)?;
+    check(&mut response, what)?;
+    let next = next_page(response.headers())?;
+    let total = total_pages(response.headers())?;
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(API_LIMIT)
+        .read_to_vec()
+        .with_context(|| format!("failed to read {what}"))?;
+    let items = serde_json::from_slice::<Vec<T>>(&bytes)
+        .with_context(|| format!("failed to parse {what}"))?;
+
+    Ok(Page { items, next, total })
+}
+
+/// Reads every page of a listing. When GitLab says how many pages there are,
+/// the rest are read side by side. It stops counting past 10,000 rows, and
+/// then the pages are walked one at a time.
+pub fn read_all<T: DeserializeOwned + Send>(
     url: &str,
     token: Option<&str>,
     what: &str,
 ) -> Result<Vec<T>> {
     let separator = if url.contains('?') { '&' } else { '?' };
-    let mut items = Vec::new();
-    let mut page = 1;
+    let page_url =
+        |page: u32| format!("{url}{separator}per_page={PAGE_SIZE}&page={page}");
 
-    loop {
-        let mut response = get(
-            &format!("{url}{separator}per_page={PAGE_SIZE}&page={page}"),
-            token,
-        )?;
-        check(&mut response, what)?;
-        let next = next_page(response.headers())?;
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(API_LIMIT)
-            .read_to_vec()
-            .with_context(|| format!("failed to read {what}"))?;
-        items.extend(
-            serde_json::from_slice::<Vec<T>>(&bytes)
-                .with_context(|| format!("failed to parse {what}"))?,
-        );
-        let Some(next) = next else {
-            return Ok(items);
-        };
-        if next <= page {
+    let first = read_page(&page_url(1), token, what)?;
+    let mut items = first.items;
+    let mut page = 1;
+    let mut next = first.next;
+
+    if let Some(total) = first.total
+        && next == Some(2)
+    {
+        let pages: Vec<u32> = (2..=total).collect();
+        for group in pages.chunks(PAGE_CONCURRENCY) {
+            let read = std::thread::scope(|scope| -> Result<Vec<Page<T>>> {
+                let tasks: Vec<_> = group
+                    .iter()
+                    .map(|&page| {
+                        let url = page_url(page);
+                        scope.spawn(move || read_page::<T>(&url, token, what))
+                    })
+                    .collect();
+
+                let mut read = Vec::with_capacity(tasks.len());
+                for task in tasks {
+                    read.push(task.join().map_err(|_| {
+                        anyhow::anyhow!("reading {what} panicked")
+                    })??);
+                }
+                Ok(read)
+            })?;
+
+            for read in read {
+                items.extend(read.items);
+                next = read.next;
+            }
+        }
+        page = total;
+    }
+
+    // Rows added while the pages were read push past the count taken from the
+    // first one, so the last page's own pointer still decides where to stop.
+    while let Some(following) = next {
+        if following <= page {
             bail!("GitLab pagination did not advance beyond page {page}");
         }
-        page = next;
+        page = following;
+
+        let read = read_page(&page_url(page), token, what)?;
+        items.extend(read.items);
+        next = read.next;
     }
+
+    Ok(items)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -432,6 +503,85 @@ mod tests {
         });
 
         (url, handle)
+    }
+
+    fn paged_server(
+        pages: Vec<(String, String)>,
+    ) -> (String, std::thread::JoinHandle<Vec<u32>>) {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..pages.len() {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                }
+
+                let page: u32 = request_line
+                    .split("&page=")
+                    .nth(1)
+                    .and_then(|rest| rest.split(' ').next())
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                asked.push(page);
+                let (headers, body) = &pages[page as usize - 1];
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}", body.len()).unwrap();
+            }
+            asked
+        });
+
+        (url, handle)
+    }
+
+    fn page(next: Option<u32>, total: u32, items: &[u32]) -> (String, String) {
+        let next = next.map_or(String::new(), |next| next.to_string());
+        (
+            format!("X-Next-Page: {next}\r\nX-Total-Pages: {total}\r\n"),
+            serde_json::to_string(items).unwrap(),
+        )
+    }
+
+    #[test]
+    fn counted_pages_are_read_side_by_side_and_kept_in_order() {
+        let (url, server) = paged_server(vec![
+            page(Some(2), 4, &[1]),
+            page(Some(3), 4, &[2]),
+            page(Some(4), 4, &[3]),
+            page(None, 4, &[4]),
+        ]);
+
+        let items: Vec<u32> = read_all(&url, None, "items").unwrap();
+
+        assert_eq!(items, [1, 2, 3, 4]);
+        let mut asked = server.join().unwrap();
+        asked.sort_unstable();
+        assert_eq!(asked, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn rows_added_while_reading_are_still_read() {
+        let (url, server) = paged_server(vec![
+            page(Some(2), 2, &[1]),
+            page(Some(3), 3, &[2]),
+            page(None, 3, &[3]),
+        ]);
+
+        let items: Vec<u32> = read_all(&url, None, "items").unwrap();
+
+        assert_eq!(items, [1, 2, 3]);
+        server.join().unwrap();
     }
 
     #[test]
