@@ -726,6 +726,27 @@ fn gx_opens_the_comment_or_else_the_pull_request() {
 }
 
 #[test]
+fn enter_on_a_details_summary_opens_it_inside_the_thread() {
+    let mut app = load();
+    let mut thread = park_on_unresolved_thread(&mut app);
+    thread.comments[0].body =
+        "<details>\n<summary>Prompt</summary>\n\nhidden\n\n</details>".into();
+    set_threads_for_path(&mut app, &thread.path, vec![thread.clone()]);
+
+    press(&mut app, "j");
+    let card = Card::Thread(thread.id.clone());
+    let closed = layout_of(&app).rows.card_height(&card);
+    press(&mut app, "j");
+
+    send(&mut InputRouter::default(), &mut app, KeyCode::Enter.into());
+    assert_eq!(layout_of(&app).rows.card_height(&card), closed + 1);
+    assert!(app.view().is_card_open(&card));
+
+    send(&mut InputRouter::default(), &mut app, KeyCode::Enter.into());
+    assert_eq!(layout_of(&app).rows.card_height(&card), closed);
+}
+
+#[test]
 fn yanking_inside_a_thread_links_the_comment_under_the_cursor() {
     let mut app = load();
     let mut thread = park_on_unresolved_thread(&mut app);

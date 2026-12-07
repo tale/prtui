@@ -10,13 +10,22 @@ use std::ops::Range;
 struct StyledLine {
     spans: Vec<Span<'static>>,
     preserve_whitespace: bool,
+    details: Option<usize>,
 }
 
 /// A rendered comment is mostly text, but images are handed to the caller whole
 /// so a terminal that can draw them is not stuck with their alt text.
 pub enum Block {
     Text(Line<'static>),
-    Image { url: String, alt: String },
+    /// A `<details>` summary, numbered in document order.
+    Summary {
+        line: Line<'static>,
+        details: usize,
+    },
+    Image {
+        url: String,
+        alt: String,
+    },
 }
 
 enum Piece {
@@ -53,6 +62,7 @@ struct CodeBlock {
 
 struct Builder {
     theme: Theme,
+    toggled: Vec<usize>,
     lines: Vec<Piece>,
     current: StyledLine,
     style: Style,
@@ -73,8 +83,9 @@ struct Builder {
 struct Markup {
     in_summary: bool,
     in_comment: bool,
-    /// Whether each enclosing `<details>` was written open.
-    details: Vec<bool>,
+    /// Each enclosing `<details>` and whether it is shown open.
+    details: Vec<(usize, bool)>,
+    details_count: usize,
     /// How deep inside a closed `<details>` body the parser is. GitHub shows
     /// only the summary of one, so nothing in it is drawn.
     hidden_depth: usize,
@@ -84,9 +95,10 @@ struct Markup {
 }
 
 impl Builder {
-    fn new(theme: Theme) -> Self {
+    fn new(theme: Theme, toggled: &[usize]) -> Self {
         Self {
             theme,
+            toggled: toggled.to_vec(),
             lines: Vec::new(),
             current: StyledLine::default(),
             style: Style::default().fg(theme.code),
@@ -490,7 +502,10 @@ impl Builder {
 
         if self.markup.hidden_depth > 0 {
             match (name.as_str(), is_closing) {
-                ("details", false) => self.markup.hidden_depth += 1,
+                ("details", false) => {
+                    self.markup.hidden_depth += 1;
+                    self.markup.details_count += 1;
+                }
                 ("details", true) => {
                     self.markup.hidden_depth -= 1;
                     if self.markup.hidden_depth == 0 {
@@ -507,7 +522,12 @@ impl Builder {
             ("details", false) => {
                 self.finish_line();
                 self.markup.is_after_details = false;
-                self.markup.details.push(has_flag(&lower, "open"));
+
+                let index = self.markup.details_count;
+                self.markup.details_count += 1;
+                let is_open =
+                    has_flag(&lower, "open") != self.toggled.contains(&index);
+                self.markup.details.push((index, is_open));
             }
             ("details", true) => {
                 self.finish_line();
@@ -517,7 +537,8 @@ impl Builder {
             ("summary", false) => {
                 self.finish_line();
                 self.markup.in_summary = true;
-                let marker = if self.markup.details.last() == Some(&false) {
+                let details = self.markup.details.last().copied();
+                let marker = if details.is_some_and(|(_, is_open)| !is_open) {
                     "▸ "
                 } else {
                     "▾ "
@@ -528,11 +549,17 @@ impl Builder {
                         .fg(self.theme.accent)
                         .add_modifier(Modifier::BOLD),
                 );
+                self.current.details = details.map(|(index, _)| index);
             }
             ("summary", true) => {
                 self.markup.in_summary = false;
                 self.finish_line();
-                if self.markup.details.last() == Some(&false) {
+                if self
+                    .markup
+                    .details
+                    .last()
+                    .is_some_and(|(_, is_open)| !is_open)
+                {
                     self.markup.hidden_depth = 1;
                 }
             }
@@ -653,18 +680,31 @@ impl Builder {
 }
 
 /// Text lines plus the images the comment referenced, in document order.
-pub fn render_blocks(body: &str, width: usize, theme: Theme) -> Vec<Block> {
+/// `toggled` names the `<details>` the reader has flipped from how they were
+/// written.
+pub fn render_blocks(
+    body: &str,
+    width: usize,
+    theme: Theme,
+    toggled: &[usize],
+) -> Vec<Block> {
     if width == 0 {
         return Vec::new();
     }
 
-    build(body, theme)
+    build(body, theme, toggled)
         .into_iter()
         .flat_map(|piece| match piece {
-            Piece::Line(line) => wrap_line(line, width)
-                .into_iter()
-                .map(Block::Text)
-                .collect(),
+            Piece::Line(line) => {
+                let details = line.details;
+                wrap_line(line, width)
+                    .into_iter()
+                    .map(|line| match details {
+                        Some(details) => Block::Summary { line, details },
+                        None => Block::Text(line),
+                    })
+                    .collect()
+            }
             Piece::Image { url, alt } => vec![Block::Image { url, alt }],
             Piece::Code { language, lines } => {
                 code_rows(&language, lines, width, theme)
@@ -736,10 +776,10 @@ fn code_rows(
 
 /// Rendered text only; images degrade to a single labelled line.
 pub fn render(body: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
-    render_blocks(body, width, theme)
+    render_blocks(body, width, theme, &[])
         .into_iter()
         .flat_map(|block| match block {
-            Block::Text(line) => vec![line],
+            Block::Text(line) | Block::Summary { line, .. } => vec![line],
             Block::Image { url, alt } => {
                 image_lines(&url, &alt, None, width, theme)
             }
@@ -747,13 +787,13 @@ pub fn render(body: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
         .collect()
 }
 
-fn build(body: &str, theme: Theme) -> Vec<Piece> {
+fn build(body: &str, theme: Theme, toggled: &[usize]) -> Vec<Piece> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_GFM;
-    let mut builder = Builder::new(theme);
+    let mut builder = Builder::new(theme, toggled);
     for event in Parser::new_ext(body, options) {
         builder.event(event);
     }
@@ -786,7 +826,7 @@ pub fn image_lines(
     wrap_line(
         StyledLine {
             spans,
-            preserve_whitespace: false,
+            ..StyledLine::default()
         },
         width,
     )
@@ -1118,6 +1158,39 @@ fn main() {
     }
 
     #[test]
+    fn toggled_details_flip_and_keep_their_numbers() {
+        let markdown = "<details>\n<summary>Prompt</summary>\n\nbody\n\n\
+            <details>\n<summary>Nested</summary>\n\nnested\n\n</details>\n\
+            </details>\n<details open>\n<summary>Last</summary>\n\nshown\n\n\
+            </details>";
+
+        let summaries = |toggled: &[usize]| -> Vec<(String, usize)> {
+            render_blocks(markdown, 80, Theme::dark(), toggled)
+                .into_iter()
+                .filter_map(|block| match block {
+                    Block::Summary { line, details } => {
+                        Some((rendered_text(&[line]), details))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        assert_eq!(
+            summaries(&[]),
+            [("▸ Prompt".into(), 0), ("▾ Last".into(), 2)]
+        );
+        assert_eq!(
+            summaries(&[0, 2]),
+            [
+                ("▾ Prompt".into(), 0),
+                ("▸ Nested".into(), 1),
+                ("▸ Last".into(), 2)
+            ]
+        );
+    }
+
+    #[test]
     fn code_blocks_expand_tabs() {
         let lines =
             render("```go\nfunc f() {\n\treturn\n}\n```", 80, Theme::dark());
@@ -1177,13 +1250,13 @@ line -->"#;
     fn lifts_markdown_and_html_images_out_of_the_text() {
         let markdown = "Before\n\n![the fix](https://example.com/a.png)\n\nAfter\n\n\
              <img width=\"600\" alt=\"raw tag\" src='https://example.com/b.png' />";
-        let blocks = render_blocks(markdown, 40, Theme::dark());
+        let blocks = render_blocks(markdown, 40, Theme::dark(), &[]);
 
         let images: Vec<(&str, &str)> = blocks
             .iter()
             .filter_map(|block| match block {
                 Block::Image { url, alt } => Some((url.as_str(), alt.as_str())),
-                Block::Text(_) => None,
+                Block::Text(_) | Block::Summary { .. } => None,
             })
             .collect();
         assert_eq!(
@@ -1203,11 +1276,11 @@ line -->"#;
     #[test]
     fn treats_a_bare_attachment_url_as_the_image_it_renders_to() {
         let urls = |body: &str| -> Vec<String> {
-            render_blocks(body, 40, Theme::dark())
+            render_blocks(body, 40, Theme::dark(), &[])
                 .into_iter()
                 .filter_map(|block| match block {
                     Block::Image { url, .. } => Some(url),
-                    Block::Text(_) => None,
+                    Block::Text(_) | Block::Summary { .. } => None,
                 })
                 .collect()
         };
