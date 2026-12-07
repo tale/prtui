@@ -125,6 +125,8 @@ pub enum Row {
 pub struct BodyRow {
     pub spans: Vec<Span<'static>>,
     pub border: Color,
+    /// Index into the thread's comments. A draft has none.
+    pub comment: Option<usize>,
 }
 
 /// A card paired with the source line it hangs under, in the order the cursor
@@ -505,6 +507,19 @@ impl Rows {
         (line < self.card_height(card)).then_some(row + line)
     }
 
+    /// The comment a line of a thread card belongs to. The summary is the
+    /// first comment's header.
+    pub fn comment_at(&self, card: &Card, line: usize) -> Option<usize> {
+        if line == 0 {
+            return Some(0);
+        }
+
+        match self.get(self.card_row_at(card, line)?)? {
+            Row::Body { index } => self.body(*index)?.comment,
+            _ => None,
+        }
+    }
+
     pub fn body(&self, index: usize) -> Option<&BodyRow> {
         self.body.get(index)
     }
@@ -661,6 +676,7 @@ impl Builder<'_> {
             }
         }
 
+        let content = content.into_iter().map(|spans| (spans, None));
         self.emit_body(content, draft_tint(&pending.sync, view.theme));
     }
 
@@ -727,15 +743,21 @@ impl Builder<'_> {
         self.emit_body(content, border);
     }
 
-    fn emit_body(&mut self, content: Vec<Vec<Span<'static>>>, border: Color) {
-        let base = self.body.len();
-        for offset in 0..content.len() {
+    fn emit_body(
+        &mut self,
+        content: impl IntoIterator<Item = (Vec<Span<'static>>, Option<usize>)>,
+        border: Color,
+    ) {
+        for (spans, comment) in content {
             self.rows.push(Row::Body {
-                index: base + offset,
+                index: self.body.len(),
+            });
+            self.body.push(BodyRow {
+                spans,
+                border,
+                comment,
             });
         }
-        self.body
-            .extend(content.into_iter().map(|spans| BodyRow { spans, border }));
     }
 
     /// The whole conversation as rows. The summary row carries the first
@@ -744,7 +766,7 @@ impl Builder<'_> {
         &self,
         thread: usize,
         body_width: usize,
-    ) -> Vec<Vec<Span<'static>>> {
+    ) -> Vec<(Vec<Span<'static>>, Option<usize>)> {
         let review = &self.threads[thread];
         let theme = self.view.theme;
         let mut content = Vec::new();
@@ -757,35 +779,41 @@ impl Builder<'_> {
             //
             // The seam is drawn back, so it stays plainly weaker than the
             // rule between two whole threads.
+            let index = Some(comment_index);
             if comment_index > 0 {
-                content.push(vec![card_span(
+                let seam = card_span(
                     "┄".repeat(body_width),
                     theme.dim,
                     Modifier::empty(),
                     theme,
-                )]);
-                content.push(comment_header(review, comment_index, theme));
+                );
+                content.push((vec![seam], index));
+                content.push((
+                    comment_header(review, comment_index, theme),
+                    index,
+                ));
             }
 
             for block in
                 markdown::render_blocks(&comment.body, body_width, theme)
             {
                 match block {
-                    MarkdownBlock::Text(line) => content.push(line.spans),
-                    MarkdownBlock::Image { url, alt } => {
-                        content.extend(self.image_rows(&url, &alt, body_width));
+                    MarkdownBlock::Text(line) => {
+                        content.push((line.spans, index));
                     }
+                    MarkdownBlock::Image { url, alt } => content.extend(
+                        self.image_rows(&url, &alt, body_width)
+                            .into_iter()
+                            .map(|spans| (spans, index)),
+                    ),
                 }
             }
         }
 
         if review.comments.is_empty() {
-            content.push(vec![card_span(
-                "no comments",
-                theme.muted,
-                Modifier::empty(),
-                theme,
-            )]);
+            let empty =
+                card_span("no comments", theme.muted, Modifier::empty(), theme);
+            content.push((vec![empty], None));
         }
 
         content

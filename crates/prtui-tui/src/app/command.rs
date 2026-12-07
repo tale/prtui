@@ -371,7 +371,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "open",
         group: "prtui",
-        summary: "open the pull request in a browser",
+        summary: "open the comment or pull request",
         build: |_| Action::OpenInBrowser,
     },
     Command {

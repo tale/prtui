@@ -708,22 +708,44 @@ fn yanking_a_conversation_links_the_comment() {
     assert_eq!(errand(&mut app), Errand::Copy(Link::Comment(reply_target)));
 }
 
-/// A yank is addressed at the cursor; the browser is not. Opening a blob page
-/// halfway through a review is not what `gx` is for.
+/// A blob page opened halfway through a review drops the reader out of it.
 #[test]
-fn gx_opens_the_pull_request_wherever_the_cursor_is() {
+fn gx_opens_the_comment_or_else_the_pull_request() {
     let mut app = load();
-    let pull = Errand::Open(Link::PullRequest);
 
     park_on_code(&mut app);
     press(&mut app, "gx");
-    assert_eq!(errand(&mut app), pull);
+    assert_eq!(errand(&mut app), Errand::Open(Link::PullRequest));
     assert_eq!(app.view().status, "opening the pull request");
 
-    park_on_unresolved_thread(&mut app);
+    let thread = park_on_unresolved_thread(&mut app);
     press(&mut app, "j");
     press(&mut app, "gx");
-    assert_eq!(errand(&mut app), pull);
+    let target = thread.comments[0].reply_target.clone().unwrap();
+    assert_eq!(errand(&mut app), Errand::Open(Link::Comment(target)));
+}
+
+#[test]
+fn yanking_inside_a_thread_links_the_comment_under_the_cursor() {
+    let mut app = load();
+    let mut thread = park_on_unresolved_thread(&mut app);
+    let mut reply = thread.comments[0].clone();
+    reply.reply_target = Some("reply-target".into());
+    thread.comments.push(reply);
+    set_threads_for_path(&mut app, &thread.path, vec![thread.clone()]);
+
+    press(&mut app, "j");
+    let card = Card::Thread(thread.id.clone());
+    let height = layout_of(&app).rows.card_height(&card);
+    for _ in 1..height {
+        press(&mut app, "j");
+    }
+
+    press(&mut app, "y");
+    assert_eq!(
+        errand(&mut app),
+        Errand::Copy(Link::Comment("reply-target".into()))
+    );
 }
 
 /// `y` names what the cursor is on, so the pull request needs a chord of its
