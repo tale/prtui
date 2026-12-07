@@ -127,6 +127,8 @@ pub struct BodyRow {
     pub border: Color,
     /// Index into the thread's comments. A draft has none.
     pub comment: Option<usize>,
+    /// The `<details>` this row is the summary of.
+    pub details: Option<usize>,
 }
 
 /// A card paired with the source line it hangs under, in the order the cursor
@@ -514,8 +516,12 @@ impl Rows {
             return Some(0);
         }
 
+        self.body_at(card, line)?.comment
+    }
+
+    pub fn body_at(&self, card: &Card, line: usize) -> Option<&BodyRow> {
         match self.get(self.card_row_at(card, line)?)? {
-            Row::Body { index } => self.body(*index)?.comment,
+            Row::Body { index } => self.body(*index),
             _ => None,
         }
     }
@@ -664,20 +670,25 @@ impl Builder<'_> {
         // No header: the card line right above already says what the note is
         // and how far it has got, and a thread's header is there to name an
         // author the reader does not have.
+        let border = draft_tint(&pending.sync, view.theme);
         let mut content = Vec::new();
         for block in
-            markdown::render_blocks(&pending.body, body_width, view.theme)
+            markdown::render_blocks(&pending.body, body_width, view.theme, &[])
         {
             match block {
-                MarkdownBlock::Text(line) => content.push(line.spans),
-                MarkdownBlock::Image { url, alt } => {
-                    content.extend(self.image_rows(&url, &alt, body_width));
+                MarkdownBlock::Text(line)
+                | MarkdownBlock::Summary { line, .. } => {
+                    content.push(body_row(line.spans, border, None));
                 }
+                MarkdownBlock::Image { url, alt } => content.extend(
+                    self.image_rows(&url, &alt, body_width)
+                        .into_iter()
+                        .map(|spans| body_row(spans, border, None)),
+                ),
             }
         }
 
-        let content = content.into_iter().map(|spans| (spans, None));
-        self.emit_body(content, draft_tint(&pending.sync, view.theme));
+        self.emit_body(content);
     }
 
     /// Threads sharing a line are drawn as one pile per state, open first.
@@ -738,37 +749,24 @@ impl Builder<'_> {
         };
 
         let content = self.content(thread, body_width);
-        let border =
-            ThreadState::of(&self.threads[thread]).color(self.view.theme);
-        self.emit_body(content, border);
+        self.emit_body(content);
     }
 
-    fn emit_body(
-        &mut self,
-        content: impl IntoIterator<Item = (Vec<Span<'static>>, Option<usize>)>,
-        border: Color,
-    ) {
-        for (spans, comment) in content {
+    fn emit_body(&mut self, content: Vec<BodyRow>) {
+        for row in content {
             self.rows.push(Row::Body {
                 index: self.body.len(),
             });
-            self.body.push(BodyRow {
-                spans,
-                border,
-                comment,
-            });
+            self.body.push(row);
         }
     }
 
     /// The whole conversation as rows. The summary row carries the first
     /// comment's header.
-    fn content(
-        &self,
-        thread: usize,
-        body_width: usize,
-    ) -> Vec<(Vec<Span<'static>>, Option<usize>)> {
+    fn content(&self, thread: usize, body_width: usize) -> Vec<BodyRow> {
         let review = &self.threads[thread];
         let theme = self.view.theme;
+        let border = ThreadState::of(review).color(theme);
         let mut content = Vec::new();
 
         for (comment_index, comment) in review.comments.iter().enumerate() {
@@ -787,24 +785,35 @@ impl Builder<'_> {
                     Modifier::empty(),
                     theme,
                 );
-                content.push((vec![seam], index));
-                content.push((
+                content.push(body_row(vec![seam], border, index));
+                content.push(body_row(
                     comment_header(review, comment_index, theme),
+                    border,
                     index,
                 ));
             }
 
-            for block in
-                markdown::render_blocks(&comment.body, body_width, theme)
-            {
+            let toggled = self.view.folds.toggled(&comment.id);
+            for block in markdown::render_blocks(
+                &comment.body,
+                body_width,
+                theme,
+                &toggled,
+            ) {
                 match block {
                     MarkdownBlock::Text(line) => {
-                        content.push((line.spans, index));
+                        content.push(body_row(line.spans, border, index));
+                    }
+                    MarkdownBlock::Summary { line, details } => {
+                        content.push(BodyRow {
+                            details: Some(details),
+                            ..body_row(line.spans, border, index)
+                        });
                     }
                     MarkdownBlock::Image { url, alt } => content.extend(
                         self.image_rows(&url, &alt, body_width)
                             .into_iter()
-                            .map(|spans| (spans, index)),
+                            .map(|spans| body_row(spans, border, index)),
                     ),
                 }
             }
@@ -813,7 +822,7 @@ impl Builder<'_> {
         if review.comments.is_empty() {
             let empty =
                 card_span("no comments", theme.muted, Modifier::empty(), theme);
-            content.push((vec![empty], None));
+            content.push(body_row(vec![empty], border, None));
         }
 
         content
@@ -831,6 +840,19 @@ impl Builder<'_> {
             .into_iter()
             .map(|line| line.spans)
             .collect()
+    }
+}
+
+const fn body_row(
+    spans: Vec<Span<'static>>,
+    border: Color,
+    comment: Option<usize>,
+) -> BodyRow {
+    BodyRow {
+        spans,
+        border,
+        comment,
+        details: None,
     }
 }
 

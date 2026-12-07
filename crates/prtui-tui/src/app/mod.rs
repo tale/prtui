@@ -126,19 +126,38 @@ impl Card {
 
 /// Cards folded or unfolded by hand. The rest are open unless settled.
 #[derive(Debug, Default)]
-pub struct Folds(HashMap<Card, bool>);
+pub struct Folds {
+    cards: HashMap<Card, bool>,
+    details: HashSet<(Arc<str>, usize)>,
+}
 
 impl Folds {
     pub fn is_open(&self, card: &Card, is_settled: bool) -> bool {
-        self.0.get(card).copied().unwrap_or(!is_settled)
+        self.cards.get(card).copied().unwrap_or(!is_settled)
+    }
+
+    /// The `<details>` flipped in one comment.
+    pub fn toggled(&self, comment: &str) -> Vec<usize> {
+        self.details
+            .iter()
+            .filter(|(id, _)| &**id == comment)
+            .map(|&(_, index)| index)
+            .collect()
     }
 
     fn set(&mut self, card: Card, is_open: bool) {
-        self.0.insert(card, is_open);
+        self.cards.insert(card, is_open);
     }
 
     fn reset(&mut self, card: &Card) {
-        self.0.remove(card);
+        self.cards.remove(card);
+    }
+
+    fn toggle_details(&mut self, comment: Arc<str>, index: usize) {
+        let key = (comment, index);
+        if !self.details.remove(&key) {
+            self.details.insert(key);
+        }
     }
 }
 

@@ -1511,8 +1511,19 @@ fn draw_bottom_bar(
     }
 
     let exit_label = exit_hint.label();
-    let is_card_open =
-        app.focused_card.is_some_and(|card| app.is_card_open(card));
+    let is_on_details = app.focused_card.is_some_and(|card| {
+        layout
+            .rows
+            .body_at(card, app.card_line)
+            .is_some_and(|row| row.details.is_some())
+    });
+    let enter = if is_on_details {
+        "toggle"
+    } else if app.focused_card.is_some_and(|card| app.is_card_open(card)) {
+        "collapse"
+    } else {
+        "expand"
+    };
     let keys: &[(&str, &str)] = match (app.mode, app.pane) {
         (Mode::Visual, _) if app.local_root().is_some() => {
             &[("j/k", "extend"), ("esc", "cancel")]
@@ -1615,14 +1626,14 @@ fn draw_bottom_bar(
         ],
         (Mode::Normal, Pane::Diff) if app.focused_draft().is_some() => &[
             ("j/k", "move"),
-            ("↵", if is_card_open { "collapse" } else { "expand" }),
+            ("↵", enter),
             ("c", "edit"),
             ("d", "discard"),
             ("esc", "code"),
         ],
         (Mode::Normal, Pane::Diff) if app.focused_card.is_some() => &[
             ("j/k", "move"),
-            ("↵", if is_card_open { "collapse" } else { "expand" }),
+            ("↵", enter),
             ("c", "reply"),
             ("R", "resolve"),
             ("esc", "code"),

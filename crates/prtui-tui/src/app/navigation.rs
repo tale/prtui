@@ -31,12 +31,37 @@ impl App {
             return;
         }
 
-        if self.navigation.focused_card.is_none() {
+        let Some(card) = self.navigation.focused_card.clone() else {
             self.expand_step();
             return;
-        }
+        };
 
-        self.toggle_fold(layout);
+        if !self.toggle_details(&card, layout) {
+            self.toggle_fold(layout);
+        }
+    }
+
+    fn toggle_details(&mut self, card: &Card, layout: &Layout) -> bool {
+        let Some(row) = layout.rows.body_at(card, self.navigation.card_line)
+        else {
+            return false;
+        };
+        let (Some(comment), Some(details)) = (row.comment, row.details) else {
+            return false;
+        };
+        let Some(id) = card
+            .thread()
+            .and_then(|id| self.thread(id))
+            .and_then(|thread| thread.comments.get(comment))
+            .map(|comment| comment.id.clone())
+        else {
+            return false;
+        };
+
+        self.navigation.folds.toggle_details(id, details);
+        let rows = layout.rebuild_rows(self.view());
+        self.keep_in_view(&rows, layout.diff_viewport());
+        true
     }
 
     pub(super) fn toggle_fold(&mut self, layout: &Layout) {
