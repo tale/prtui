@@ -90,27 +90,37 @@ query($owner:String!, $repo:String!, $number:Int!, $after:String!) {
 }
 ";
 
-/// Later threads arrive with only their first page of comments, the same way
-/// the first page of threads does, so both are drained by the same pass.
-const MORE_THREADS_QUERY: &str = r"
+/// Later threads are listed by id alone, since GitHub works out where each one
+/// sits in the diff on every request. Whole threads are then read side by side.
+const MORE_THREAD_IDS_QUERY: &str = r"
 query($owner:String!, $repo:String!, $number:Int!, $after:String!) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
       reviewThreads(first:100, after:$after) {
         pageInfo { hasNextPage endCursor }
-        nodes {
-          id isResolved isOutdated viewerCanResolve viewerCanUnresolve path subjectType
-          line originalLine diffSide startLine startDiffSide
-          comments(first:100) {
-            pageInfo { hasNextPage endCursor }
-            nodes { id fullDatabaseId state author { login } body createdAt }
-          }
-        }
+        nodes { id }
       }
     }
   }
 }
 ";
+
+const THREADS_BY_ID_QUERY: &str = r"
+query($ids:[ID!]!) {
+  nodes(ids:$ids) {
+    ... on PullRequestReviewThread {
+      id isResolved isOutdated viewerCanResolve viewerCanUnresolve path subjectType
+      line originalLine diffSide startLine startDiffSide
+      comments(first:100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id fullDatabaseId state author { login } body createdAt }
+      }
+    }
+  }
+}
+";
+
+const THREAD_CONCURRENCY: usize = 8;
 
 /// A thread's comments are addressed by the thread rather than by the pull
 /// request, since that is the only way to name one connection out of a hundred.
@@ -1207,6 +1217,75 @@ fn drain(
     Ok(())
 }
 
+fn drain_threads(
+    connection: &mut serde_json::Value,
+    mut ids_after: impl FnMut(&str) -> Result<serde_json::Value>,
+    threads: impl Fn(&[String]) -> Result<serde_json::Value> + Sync,
+) -> Result<()> {
+    let Some(mut cursor) = next_cursor(connection) else {
+        return Ok(());
+    };
+
+    let mut pages = Vec::new();
+    std::thread::scope(|scope| -> Result<()> {
+        let mut tasks = std::collections::VecDeque::new();
+
+        loop {
+            let mut page = ids_after(&cursor)?;
+            let ids = page["nodes"]
+                .as_array()
+                .context("a later page arrived with no nodes")?
+                .iter()
+                .map(|node| {
+                    node["id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .context("a thread arrived with no id")
+                })
+                .collect::<Result<Vec<_>>>()?;
+
+            if tasks.len() == THREAD_CONCURRENCY
+                && let Some(task) = tasks.pop_front()
+            {
+                pages.push(join_threads(task)?);
+            }
+            let threads = &threads;
+            tasks.push_back(scope.spawn(move || threads(&ids)));
+
+            let Some(next) = next_cursor(&page) else {
+                connection["pageInfo"] = page["pageInfo"].take();
+                break;
+            };
+            cursor = next;
+        }
+
+        for task in tasks {
+            pages.push(join_threads(task)?);
+        }
+        Ok(())
+    })?;
+
+    let held = connection["nodes"]
+        .as_array_mut()
+        .context("a connection arrived with no nodes")?;
+    for page in pages {
+        let serde_json::Value::Array(nodes) = page else {
+            bail!("a page of threads arrived with no nodes");
+        };
+        // A thread deleted since its id was listed comes back as null.
+        held.extend(nodes.into_iter().filter(|node| !node.is_null()));
+    }
+
+    Ok(())
+}
+
+fn join_threads(
+    task: std::thread::ScopedJoinHandle<'_, Result<serde_json::Value>>,
+) -> Result<serde_json::Value> {
+    task.join()
+        .map_err(|_| anyhow::anyhow!("review thread fetch panicked"))?
+}
+
 /// Fills in every connection [`THREADS_QUERY`] cut short.
 ///
 /// GitHub caps a connection at 100 nodes, so a review with more files,
@@ -1238,11 +1317,6 @@ fn complete_meta(
             MORE_DISCUSSION_QUERY,
             "fetching pull request comments",
         ),
-        (
-            "reviewThreads",
-            MORE_THREADS_QUERY,
-            "fetching review threads",
-        ),
     ] {
         drain(&mut pr[field], |after| {
             let mut answer = page(query, what, after)?;
@@ -1250,6 +1324,30 @@ fn complete_meta(
             Ok(answer["data"]["repository"]["pullRequest"][field].take())
         })?;
     }
+
+    let what = "fetching review threads";
+    drain_threads(
+        &mut pr["reviewThreads"],
+        |after| {
+            let mut answer = page(MORE_THREAD_IDS_QUERY, what, after)?;
+
+            Ok(answer["data"]["repository"]["pullRequest"]["reviewThreads"]
+                .take())
+        },
+        |ids| {
+            let variables = serde_json::json!({ "ids": ids });
+            let mut answer = graphql(
+                url,
+                token,
+                THREADS_BY_ID_QUERY,
+                &variables,
+                what,
+                Retry::Transient,
+            )?;
+
+            Ok(answer["data"]["nodes"].take())
+        },
+    )?;
 
     let Some(threads) = pr["reviewThreads"]["nodes"].as_array_mut() else {
         return Ok(());
@@ -2203,6 +2301,88 @@ mod tests {
             .to_string();
 
         assert!(error.contains("no nodes"), "{error}");
+    }
+
+    fn thread_ids(connection: &serde_json::Value) -> Vec<String> {
+        connection["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn id_page(ids: &[&str], after: Option<&str>) -> serde_json::Value {
+        let nodes: Vec<_> = ids
+            .iter()
+            .map(|id| serde_json::json!({ "id": id }))
+            .collect();
+        serde_json::json!({
+            "pageInfo": { "hasNextPage": after.is_some(), "endCursor": after },
+            "nodes": nodes,
+        })
+    }
+
+    #[test]
+    fn threads_past_the_first_page_are_read_by_id_in_order() {
+        let mut held = id_page(&["a"], Some("one"));
+        let pages = std::sync::Mutex::new(Vec::new());
+
+        drain_threads(
+            &mut held,
+            |cursor| {
+                Ok(match cursor {
+                    "one" => id_page(&["b", "gone"], Some("two")),
+                    _ => id_page(&["c"], None),
+                })
+            },
+            |ids| {
+                pages.lock().unwrap().push(ids.to_vec());
+                let nodes: Vec<_> = ids
+                    .iter()
+                    .map(|id| match id.as_str() {
+                        "gone" => serde_json::Value::Null,
+                        id => serde_json::json!({ "id": id }),
+                    })
+                    .collect();
+                Ok(nodes.into())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(thread_ids(&held), ["a", "b", "c"]);
+        assert_eq!(next_cursor(&held), None);
+        let mut pages = pages.into_inner().unwrap();
+        pages.sort();
+        assert_eq!(pages, [vec!["b", "gone"], vec!["c"]]);
+    }
+
+    #[test]
+    fn threads_that_fit_in_one_page_cost_no_round_trip() {
+        let mut held = id_page(&["a"], None);
+
+        drain_threads(
+            &mut held,
+            |_| panic!("listed ids that were not needed"),
+            |_| panic!("fetched threads that were not needed"),
+        )
+        .unwrap();
+
+        assert_eq!(thread_ids(&held), ["a"]);
+    }
+
+    #[test]
+    fn a_failed_page_of_threads_fails_the_fetch() {
+        let mut held = id_page(&["a"], Some("one"));
+
+        let error = drain_threads(
+            &mut held,
+            |_| Ok(id_page(&["b"], None)),
+            |_| bail!("rate limited"),
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("rate limited"), "{error}");
     }
 
     #[test]

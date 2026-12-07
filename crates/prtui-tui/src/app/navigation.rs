@@ -591,7 +591,7 @@ impl App {
             stops.last()
         }
         .cloned() else {
-            self.runtime.status = "no more comments".into();
+            self.runtime.status = self.no_comments_status(threads, layout);
             return None;
         };
 
@@ -625,6 +625,22 @@ impl App {
     ///
     /// Every draft is a stop: an unsent remark is the one thing still waiting
     /// on the reader.
+    fn no_comments_status(&self, threads: Threads, layout: &Layout) -> String {
+        if self.runtime.loading.is_meta_pending() {
+            return "comments are still loading".into();
+        }
+
+        let has_settled = threads == Threads::Open
+            && layout.files.files().any(|index| {
+                !self.comment_stops(index, Threads::All).is_empty()
+            });
+        if has_settled {
+            return "no more open comments, :cn! visits resolved ones".into();
+        }
+
+        "no more comments".into()
+    }
+
     fn comment_stops(
         &self,
         index: usize,
