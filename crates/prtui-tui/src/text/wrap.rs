@@ -26,6 +26,9 @@ pub struct Fragment {
     pub column: usize,
     /// Only the first row of a line carries the line numbers and the sigil.
     pub is_first: bool,
+    /// Blank columns drawn before a continuation, so it lines up under the
+    /// line's own indentation.
+    pub indent: usize,
 }
 
 impl Fragment {
@@ -35,6 +38,7 @@ impl Fragment {
             end: text.len(),
             column: 0,
             is_first: true,
+            indent: 0,
         }
     }
 
@@ -45,9 +49,9 @@ impl Fragment {
 
 /// The slices of `text` that each fit `width` columns.
 ///
-/// Code breaks anywhere rather than on spaces: an identifier reads better split
-/// at the edge than moved whole onto the next row, and columns stay aligned with
-/// the line above.
+/// Code breaks after a space and cuts only a token too long for a row.
+/// Continuations hang under the line's own indentation, unless that would
+/// leave them less than half the row.
 pub fn fragments(text: &str, width: usize) -> Vec<Fragment> {
     // Without a tab, a scalar never occupies more columns than it does bytes, so
     // a line this short provably fits and never needs measuring.
@@ -55,22 +59,51 @@ pub fn fragments(text: &str, width: usize) -> Vec<Fragment> {
         return vec![Fragment::whole(text)];
     }
 
+    let indent_bytes = text.len() - text.trim_start_matches([' ', '\t']).len();
+    let indent_width = measure::text_width(&text[..indent_bytes]);
+    let indent = if indent_width * 2 > width {
+        0
+    } else {
+        indent_width
+    };
+
     let mut fragments = Vec::new();
     let mut start = 0;
     let mut column = 0;
 
     while start < text.len() {
+        let pad = if start == 0 { 0 } else { indent };
+        let budget = width - pad;
         let mut used = 0;
         let mut end = start;
+        let mut last_space = None;
+        let mut is_cut = false;
 
         for (offset, character) in text[start..].char_indices() {
             let character_width =
                 measure::column_width(character, column + used);
-            if used + character_width > width {
+            if used + character_width > budget {
+                is_cut = true;
                 break;
             }
             used += character_width;
             end = start + offset + character.len_utf8();
+
+            // A space inside the leading indentation would leave a row of
+            // nothing but indentation.
+            if character == ' ' && end > indent_bytes {
+                last_space = Some((end, used));
+            }
+        }
+
+        // A word too long for any row is cut either way, so moving it down
+        // would only leave a short row behind.
+        if is_cut
+            && let Some((space_end, space_used)) = last_space
+            && word_width(&text[space_end..]) <= width - indent
+        {
+            end = space_end;
+            used = space_used;
         }
 
         // A single scalar wider than the whole row still has to advance, or the
@@ -85,12 +118,17 @@ pub fn fragments(text: &str, width: usize) -> Vec<Fragment> {
             end,
             column,
             is_first: start == 0,
+            indent: pad,
         });
         column += used;
         start = end;
     }
 
     fragments
+}
+
+fn word_width(text: &str) -> usize {
+    measure::text_width(text.split(' ').next().unwrap_or_default())
 }
 
 pub struct Wrapped<'a> {
@@ -299,9 +337,33 @@ mod fragment_tests {
     }
 
     #[test]
-    fn code_breaks_at_the_edge_rather_than_on_spaces() {
-        // Prose wrapping would have moved `world` down whole.
-        assert_eq!(slices("hello world", 8), ["hello wo", "rld"]);
+    fn code_breaks_on_spaces_and_cuts_only_long_tokens() {
+        assert_eq!(slices("hello world", 8), ["hello ", "world"]);
+        assert_eq!(slices("ab cd efghij", 8), ["ab cd ", "efghij"]);
+        // Moving a word down that is cut anyway only wastes the row.
+        assert_eq!(slices("a abcdefghij", 6), ["a abcd", "efghij"]);
+    }
+
+    #[test]
+    fn continuations_hang_under_the_indentation() {
+        let line = "    let total = first + second;";
+        let folded = fragments(line, 16);
+
+        assert_eq!(
+            slices(line, 16),
+            ["    let total = ", "first + ", "second;"]
+        );
+        assert_eq!(
+            folded.iter().map(|f| f.indent).collect::<Vec<_>>(),
+            [0, 4, 4]
+        );
+    }
+
+    #[test]
+    fn indentation_wider_than_half_the_row_is_not_hung() {
+        let folded = fragments("            abc def", 16);
+
+        assert!(folded.iter().all(|fragment| fragment.indent == 0));
     }
 
     #[test]

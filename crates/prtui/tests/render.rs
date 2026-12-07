@@ -2196,6 +2196,32 @@ fn only_the_first_row_of_a_folded_line_carries_its_number() {
 }
 
 #[test]
+fn a_folded_line_breaks_between_words_under_its_indent() {
+    let mut app = load();
+    app.set_files(vec![single_line_file(&format!(
+        "    {}",
+        "word ".repeat(40)
+    ))]);
+    set_tree_visible(&mut app, false);
+    focus_pane(&mut app, Pane::Diff);
+
+    let (cells, _) = draw_cells(&app);
+    let layout = Layout::compute(FRAME, app.view());
+    let first = layout.diff.y as usize + layout.rows.code_row(1);
+
+    for row in &cells[first..first + fold_count(&app, 1)] {
+        let text: String = row[GUTTER..].iter().collect();
+        assert!(
+            text.split_whitespace().all(|token| token == "word"),
+            "no word is split across rows: {text:?}"
+        );
+    }
+    let continued: String =
+        cells[first + 1][GUTTER..GUTTER + 5].iter().collect();
+    assert_eq!(continued, "    w");
+}
+
+#[test]
 fn a_hunk_header_stays_on_one_row() {
     let mut app = load();
     app.set_files(vec![single_line_file(&"y".repeat(400))]);
