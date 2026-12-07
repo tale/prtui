@@ -7,7 +7,7 @@ const SCHEMES: &[(&str, Scheme)] =
     include!(concat!(env!("OUT_DIR"), "/schemes.rs"));
 
 /// A Base16 color scheme represented as 16 RGB colors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Scheme {
     pub base: [u32; 16],
 }

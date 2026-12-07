@@ -1,8 +1,8 @@
-use super::Theme;
-use crate::text::measure::clip_text_to_budget;
+use super::{Theme, highlight_code};
+use crate::text::measure::{clip_text_to_budget, text_width};
 use crate::text::wrap;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::ops::Range;
 
@@ -21,7 +21,14 @@ pub enum Block {
 
 enum Piece {
     Line(StyledLine),
-    Image { url: String, alt: String },
+    Image {
+        url: String,
+        alt: String,
+    },
+    Code {
+        language: String,
+        lines: Vec<Vec<Span<'static>>>,
+    },
 }
 
 impl Piece {
@@ -39,6 +46,11 @@ struct ListState {
     next: Option<u64>,
 }
 
+struct CodeBlock {
+    language: String,
+    text: String,
+}
+
 struct Builder {
     theme: Theme,
     lines: Vec<Piece>,
@@ -48,7 +60,7 @@ struct Builder {
     lists: Vec<ListState>,
     quote_depth: usize,
     item_depth: usize,
-    code_language: Option<String>,
+    code: Option<CodeBlock>,
     table_cell: usize,
     table_header: bool,
     markup: Markup,
@@ -82,7 +94,7 @@ impl Builder {
             lists: Vec::new(),
             quote_depth: 0,
             item_depth: 0,
-            code_language: None,
+            code: None,
             table_cell: 0,
             table_header: false,
             markup: Markup::default(),
@@ -191,16 +203,16 @@ impl Builder {
                 self.finish_line();
                 let language = match kind {
                     CodeBlockKind::Indented => String::new(),
-                    CodeBlockKind::Fenced(language) => language.into_string(),
+                    CodeBlockKind::Fenced(info) => info
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
                 };
-                let heading = if language.is_empty() {
-                    "┌─ code".into()
-                } else {
-                    format!("┌─ {language}")
-                };
-                self.append(heading, Style::default().fg(self.theme.dim));
-                self.finish_line();
-                self.code_language = Some(language);
+                self.code = Some(CodeBlock {
+                    language,
+                    text: String::new(),
+                });
             }
             Tag::List(start) => {
                 self.finish_line();
@@ -307,11 +319,10 @@ impl Builder {
                 self.blank_line();
             }
             TagEnd::CodeBlock => {
-                self.finish_line();
-                self.append("└─", Style::default().fg(self.theme.dim));
-                self.finish_line();
+                if let Some(block) = self.code.take() {
+                    self.code_block(&block);
+                }
                 self.blank_line();
-                self.code_language = None;
             }
             TagEnd::List(_) => {
                 self.finish_line();
@@ -355,32 +366,84 @@ impl Builder {
         }
     }
 
-    fn code_text(&mut self, text: &str) {
-        let is_diff = self.code_language.as_deref() == Some("diff");
-        let normalized = text.replace('\r', "");
-        let lines: Vec<&str> = normalized.split('\n').collect();
-        // The parser commonly includes one terminal newline in code events.
-        let count = lines
-            .len()
-            .saturating_sub(usize::from(lines.last() == Some(&"")));
-        for line in lines.into_iter().take(count) {
-            self.append("│ ", Style::default().fg(self.theme.dim));
-            let color = if is_diff {
-                match line.chars().next() {
-                    Some('+') => self.theme.success,
-                    Some('-') => self.theme.danger,
-                    Some('@') => self.theme.muted,
-                    _ => self.theme.code,
+    fn code_block(&mut self, block: &CodeBlock) {
+        // GitHub stores bodies with CRLF, which the parser splits mid-line.
+        let text = block.text.replace('\r', "");
+        let text = text.strip_suffix('\n').unwrap_or(&text);
+
+        // A terminal draws a tab as nothing, so it would lose the indent.
+        let expanded: Vec<String> = text
+            .split('\n')
+            .map(|line| clip_text_to_budget(line, usize::MAX, 0).0.into_owned())
+            .collect();
+
+        let is_diff = block.language == "diff";
+        let colors = if is_diff {
+            None
+        } else {
+            highlight_code(
+                &expanded.join("\n"),
+                &block.language,
+                &self.theme.syntax,
+            )
+        };
+
+        let lines = expanded
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                if is_diff {
+                    return vec![Span::styled(
+                        line.clone(),
+                        Style::default().fg(self.diff_color(line)),
+                    )];
                 }
-            } else {
-                self.theme.code
-            };
-            // A terminal draws a tab as nothing, so it would lose the indent.
-            let (line, _) = clip_text_to_budget(line, usize::MAX, 0);
-            self.append(line.into_owned(), Style::default().fg(color));
-            self.current.preserve_whitespace = true;
-            self.finish_line();
+
+                let ranges =
+                    colors.as_ref().and_then(|colors| colors.get(index));
+                self.code_spans(line, ranges.map_or(&[][..], Vec::as_slice))
+            })
+            .collect();
+
+        self.lines.push(Piece::Code {
+            language: block.language.clone(),
+            lines,
+        });
+    }
+
+    fn diff_color(&self, line: &str) -> Color {
+        match line.chars().next() {
+            Some('+') => self.theme.success,
+            Some('-') => self.theme.danger,
+            Some('@') => self.theme.muted,
+            _ => self.theme.code,
         }
+    }
+
+    fn code_spans(
+        &self,
+        line: &str,
+        ranges: &[(Range<usize>, Color)],
+    ) -> Vec<Span<'static>> {
+        let plain = Style::default().fg(self.theme.code);
+        let mut spans = Vec::new();
+        let mut cursor = 0;
+
+        for (range, color) in ranges {
+            let Some(text) = line.get(range.clone()) else {
+                continue;
+            };
+            if let Some(gap) = line.get(cursor..range.start) {
+                push_span(&mut spans, gap, plain);
+            }
+            push_span(&mut spans, text, Style::default().fg(*color));
+            cursor = range.end;
+        }
+        if let Some(rest) = line.get(cursor..) {
+            push_span(&mut spans, rest, plain);
+        }
+
+        spans
     }
 
     /// Walks a chunk of raw HTML a tag at a time.
@@ -536,8 +599,10 @@ impl Builder {
         match event {
             Event::Start(tag) => self.start_tag(tag),
             Event::End(tag) => self.end_tag(tag),
-            Event::Text(text) if self.code_language.is_some() => {
-                self.code_text(&text);
+            Event::Text(text) if self.code.is_some() => {
+                if let Some(block) = &mut self.code {
+                    block.text.push_str(&text);
+                }
             }
             Event::Text(text) => {
                 match image_link(&text).filter(|_| self.image.is_none()) {
@@ -601,6 +666,70 @@ pub fn render_blocks(body: &str, width: usize, theme: Theme) -> Vec<Block> {
                 .map(Block::Text)
                 .collect(),
             Piece::Image { url, alt } => vec![Block::Image { url, alt }],
+            Piece::Code { language, lines } => {
+                code_rows(&language, lines, width, theme)
+                    .into_iter()
+                    .map(Block::Text)
+                    .collect()
+            }
+        })
+        .collect()
+}
+
+fn code_rows(
+    language: &str,
+    lines: Vec<Vec<Span<'static>>>,
+    width: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let background = Style::default().bg(theme.background);
+    let budget = width.saturating_sub(2).max(1);
+    let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
+
+    for spans in lines {
+        let flat = Flattened::new(spans, false);
+        let ranges: Vec<Range<usize>> = if flat.text.is_empty() {
+            std::iter::once(0..0).collect()
+        } else {
+            wrap::fragments(&flat.text, budget)
+                .into_iter()
+                .map(|fragment| fragment.start..fragment.end)
+                .collect()
+        };
+
+        for range in ranges {
+            let mut row = vec![Span::styled(" ", background)];
+            row.extend(
+                flat.row(&range)
+                    .into_iter()
+                    .map(|span| span.patch_style(background)),
+            );
+            rows.push(row);
+        }
+    }
+
+    let label_width = text_width(language);
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, mut row)| {
+            let used: usize = row.iter().map(Span::width).sum();
+            let has_label = index == 0
+                && label_width > 0
+                && used + label_width + 2 <= width;
+            let label = if has_label { label_width + 1 } else { 0 };
+
+            row.push(Span::styled(
+                " ".repeat(width.saturating_sub(used + label)),
+                background,
+            ));
+            if has_label {
+                row.push(Span::styled(
+                    format!("{language} "),
+                    background.fg(theme.dim),
+                ));
+            }
+
+            Line::from(row)
         })
         .collect()
 }
@@ -897,8 +1026,45 @@ fn main() {
 ```";
 
         assert_eq!(
-            rows(body, 40),
-            ["┌─ rust", "│ fn main() {", "│     let x = 1;", "│ }", "└─"]
+            rows(body, 20),
+            [
+                " fn main() {   rust ",
+                "     let x = 1;     ",
+                " }                  ",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrapped_code_row_keeps_the_block_background() {
+        let lines = render("```\nabcdefghij\n```", 8, Theme::dark());
+
+        assert_eq!(rendered_text(&lines), " abcdef \n ghij   ");
+        assert!(
+            lines.iter().flat_map(|line| &line.spans).all(|span| {
+                span.style.bg == Some(Theme::dark().background)
+            })
+        );
+    }
+
+    #[test]
+    fn code_blocks_are_highlighted_by_their_language() {
+        let lines = render("```rust\nfn main() {}\n```", 40, Theme::dark());
+        let colors: std::collections::HashSet<_> = lines[0]
+            .spans
+            .iter()
+            .filter(|span| !span.content.trim().is_empty())
+            .map(|span| span.style.fg)
+            .collect();
+
+        assert!(colors.len() > 1, "{:?}", lines[0]);
+    }
+
+    #[test]
+    fn crlf_code_blocks_keep_one_row_per_line() {
+        assert_eq!(
+            rows("```\r\na\r\n\r\nb\r\n```", 6),
+            [" a    ", "      ", " b    "]
         );
     }
 
@@ -947,9 +1113,8 @@ fn main() {
 
         assert!(text.contains("▾ Proposed fix"));
         assert!(text.contains("• ☑ handled"));
-        assert!(text.contains("┌─ diff"));
-        assert!(text.contains("│ -old"));
-        assert!(text.contains("│ +new"));
+        assert!(text.contains(" -old"));
+        assert!(text.contains(" +new"));
     }
 
     #[test]
@@ -957,7 +1122,7 @@ fn main() {
         let lines =
             render("```go\nfunc f() {\n\treturn\n}\n```", 80, Theme::dark());
 
-        assert!(rendered_text(&lines).contains("│     return"));
+        assert!(rendered_text(&lines).contains("     return"));
     }
 
     /// Review bots lean on markup GitHub hides: comments, closed details, and

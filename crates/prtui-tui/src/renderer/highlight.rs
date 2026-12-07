@@ -3,8 +3,9 @@ use super::scheme::slot_color;
 use prtui_core::{DiffLine, LineKind};
 use ratatui::style::Color as TermColor;
 use similar::{ChangeTag, TextDiff};
+use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{
     Color, ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings,
@@ -364,6 +365,86 @@ fn split_region(
 }
 
 const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
+
+/// Colored byte ranges for each line of a code block.
+pub type CodeColors = Arc<Vec<Vec<(Range<usize>, TermColor)>>>;
+
+type CodeKey = (Scheme, String, String);
+
+/// Colors a fenced code block in the language its fence names. Nothing comes
+/// back for a language syntect does not know.
+pub fn highlight_code(
+    code: &str,
+    language: &str,
+    scheme: &Scheme,
+) -> Option<CodeColors> {
+    // Every open thread renders its comments again on each keystroke.
+    static CACHE: OnceLock<Mutex<HashMap<CodeKey, CodeColors>>> =
+        OnceLock::new();
+    const CACHE_LIMIT: usize = 256;
+
+    let assets = assets();
+    let syntax = assets.syntaxes.find_syntax_by_token(language)?;
+
+    let key = (*scheme, language.to_string(), code.to_string());
+    let cache = CACHE.get_or_init(Mutex::default);
+    if let Some(colors) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+    {
+        return Some(colors.clone());
+    }
+
+    let syntax_theme = syntax_theme(scheme);
+    let mut highlighter = HighlightLines::new(syntax, &syntax_theme);
+    let mut line_buffer = String::new();
+
+    let colors: Vec<Vec<(Range<usize>, TermColor)>> = code
+        .split('\n')
+        .map(|line| {
+            if line.len() > MAX_HIGHLIGHT_BYTES {
+                return Vec::new();
+            }
+
+            line_buffer.clear();
+            line_buffer.push_str(line);
+            line_buffer.push('\n');
+
+            let Ok(regions) =
+                highlighter.highlight_line(&line_buffer, &assets.syntaxes)
+            else {
+                return Vec::new();
+            };
+
+            let mut cursor = 0;
+            let mut ranges = Vec::with_capacity(regions.len());
+            for (style, text) in regions {
+                let len = text.strip_suffix('\n').unwrap_or(text).len();
+                if len > 0 {
+                    ranges.push((
+                        cursor..cursor + len,
+                        segment_color(style.foreground),
+                    ));
+                }
+                cursor += len;
+            }
+
+            ranges
+        })
+        .collect();
+
+    let colors = Arc::new(colors);
+    {
+        let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if cache.len() >= CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, colors.clone());
+    }
+
+    Some(colors)
+}
 
 pub fn highlight_file(
     path: &str,
