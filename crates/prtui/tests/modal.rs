@@ -1730,12 +1730,44 @@ fn comment_jump_reaches_settled_threads_when_asked() {
 #[test]
 fn comment_jump_reports_when_there_are_none() {
     let mut app = App::new();
+    app.start();
     app.set_files(parse_files(include_bytes!("fixtures/files.json")).unwrap());
     focus_pane(&mut app, Pane::Diff);
 
     press(&mut app, "}");
+    assert_eq!(app.view().status, "comments are still loading");
 
+    let mut meta = parse_meta(include_bytes!("fixtures/meta.json")).unwrap();
+    meta.threads.clear();
+    app.receive(AppMessage::Meta {
+        generation: 1,
+        outcome: Ok(Box::new(meta)),
+    });
+    press(&mut app, "}");
     assert_eq!(app.view().status, "no more comments");
+}
+
+#[test]
+fn comment_jump_points_at_resolved_threads_when_no_open_ones_are_left() {
+    let mut app = App::new();
+    app.start();
+    app.set_files(parse_files(include_bytes!("fixtures/files.json")).unwrap());
+    let mut meta = parse_meta(include_bytes!("fixtures/meta.json")).unwrap();
+    for thread in &mut meta.threads {
+        thread.is_resolved = true;
+    }
+    app.receive(AppMessage::Meta {
+        generation: 1,
+        outcome: Ok(Box::new(meta)),
+    });
+    focus_pane(&mut app, Pane::Diff);
+
+    press(&mut app, "}");
+
+    assert_eq!(
+        app.view().status,
+        "no more open comments, :cn! visits resolved ones"
+    );
 }
 
 /// `]` and `[` treat the tree as a ring for the same reason `}` does.
