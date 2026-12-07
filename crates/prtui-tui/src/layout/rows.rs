@@ -8,7 +8,7 @@
 //!
 //! Rows are descriptors, not styled text: the view converts only the visible
 //! slice into spans, so rebuilding the list on every keystroke stays cheap even
-//! for a very large diff. The one exception is the expanded conversation, whose
+//! for a very large diff. The one exception is an expanded conversation, whose
 //! length depends on how its markdown wraps — that content is rendered here
 //! because its row count is a layout fact.
 
@@ -102,16 +102,14 @@ pub enum Row {
         /// under this line, so their summaries start together.
         author_width: usize,
     },
-    /// One line of the expanded conversation, by index into [`Rows::body`].
+    /// One line of an expanded conversation, by index into [`Rows::body`].
     Body { index: usize },
 }
 
-/// A rendered line of an expanded conversation. The rail beside it doubles as
-/// a scrollbar, so each row knows whether the thumb covers it.
+/// A rendered line of an expanded conversation.
 #[derive(Debug, Clone)]
 pub struct BodyRow {
     pub spans: Vec<Span<'static>>,
-    pub is_thumb: bool,
 }
 
 /// A card paired with the source line it hangs under, in the order the cursor
@@ -140,11 +138,7 @@ enum Class {
 #[derive(Clone, Copy)]
 pub struct View<'a> {
     pub expanded: Option<&'a Card>,
-    /// How far into the expanded conversation the reader has scrolled.
-    pub scroll: usize,
     pub width: usize,
-    /// Rows the expanded conversation may occupy before it scrolls.
-    pub window: usize,
     pub theme: Theme,
     /// Pending notes on this file, in the order the view indexes them.
     pub drafts: &'a [&'a Draft],
@@ -346,7 +340,6 @@ pub struct Rows {
     cards: Vec<(Card, usize)>,
     stops: Vec<Stop>,
     body: Vec<BodyRow>,
-    body_limit: usize,
 }
 
 impl Rows {
@@ -358,7 +351,6 @@ impl Rows {
             cards: Vec::new(),
             stops: Vec::new(),
             body: Vec::new(),
-            body_limit: 0,
         }
     }
 
@@ -375,7 +367,6 @@ impl Rows {
             code: Vec::with_capacity(file.lines.len()),
             cards: Vec::new(),
             body: Vec::new(),
-            body_limit: 0,
         };
 
         // Which line each card hangs under is resolved once, here. The row
@@ -492,13 +483,15 @@ impl Rows {
         body + 1
     }
 
-    pub fn body(&self, index: usize) -> Option<&BodyRow> {
-        self.body.get(index)
+    /// Line 0 is the summary, then one per body row.
+    pub fn card_row_at(&self, card: &Card, line: usize) -> Option<usize> {
+        let row = self.card_row(card)?;
+
+        (line < self.card_height(card)).then_some(row + line)
     }
 
-    /// How far the expanded conversation can scroll before it runs out.
-    pub const fn body_limit(&self) -> usize {
-        self.body_limit
+    pub fn body(&self, index: usize) -> Option<&BodyRow> {
+        self.body.get(index)
     }
 
     pub fn stops(&self) -> &[Stop] {
@@ -525,7 +518,6 @@ struct Builder<'a> {
     code: Vec<usize>,
     cards: Vec<(Card, usize)>,
     body: Vec<BodyRow>,
-    body_limit: usize,
 }
 
 impl Builder<'_> {
@@ -536,7 +528,6 @@ impl Builder<'_> {
             cards: self.cards,
             stops,
             body: self.body,
-            body_limit: self.body_limit,
         }
     }
 
@@ -645,18 +636,16 @@ impl Builder<'_> {
             markdown::render_blocks(&pending.body, body_width, view.theme)
         {
             match block {
-                MarkdownBlock::Text(line) => content.push(ContentRow {
-                    spans: line.spans,
-                    comment_index: 0,
-                    is_header: false,
-                }),
+                MarkdownBlock::Text(line) => {
+                    content.push(BodyRow { spans: line.spans });
+                }
                 MarkdownBlock::Image { url, alt } => {
-                    content.extend(self.image_rows(&url, &alt, 0, body_width));
+                    content.extend(self.image_rows(&url, &alt, body_width));
                 }
             }
         }
 
-        self.emit_body(&content, &[]);
+        self.emit_body(content);
     }
 
     /// Threads sharing a line are drawn as one pile per state, open first.
@@ -717,77 +706,21 @@ impl Builder<'_> {
         };
 
         let content = self.content(thread, body_width);
-        let continued: Vec<Vec<Span<'static>>> =
-            (0..self.threads[thread].comments.len())
-                .map(|index| {
-                    comment_header(
-                        &self.threads[thread],
-                        index,
-                        self.view.theme,
-                        true,
-                    )
-                })
-                .collect();
-
-        self.emit_body(&content, &continued);
+        self.emit_body(content);
     }
 
-    /// Windows a rendered conversation into the rows the pane will draw.
-    ///
-    /// `continued` carries each comment's header in its continued form, since a
-    /// window that opens partway through one has to say whose words these are.
-    /// That header costs one row wherever the window opens, which is what keeps
-    /// the card the same height at every scroll position: text then moves by
-    /// exactly the number of rows the reader asked for, and the diff underneath
-    /// holds still.
-    fn emit_body(
-        &mut self,
-        content: &[ContentRow],
-        continued: &[Vec<Span<'static>>],
-    ) {
-        let window = self.view.window;
-        let limit = scroll_limit(content, continued, window);
-        let start = self.view.scroll.min(limit);
-        self.body_limit = limit;
-
-        let mut visible: Vec<BodyRow> = Vec::with_capacity(window);
-        let mut cursor = start;
-
-        if start > 0 {
-            let row = &content[start];
-            if row.is_header {
-                visible.push(BodyRow {
-                    spans: row.spans.clone(),
-                    is_thumb: false,
-                });
-                cursor += 1;
-            } else if let Some(header) = continued.get(row.comment_index) {
-                visible.push(BodyRow {
-                    spans: header.clone(),
-                    is_thumb: false,
-                });
-            }
-        }
-
-        let end = (cursor + window - visible.len()).min(content.len());
-        visible.extend(content[cursor..end].iter().map(|row| BodyRow {
-            spans: row.spans.clone(),
-            is_thumb: false,
-        }));
-
-        mark_thumb(&mut visible, start, limit, content.len());
-
+    fn emit_body(&mut self, content: Vec<BodyRow>) {
         let base = self.body.len();
-        for offset in 0..visible.len() {
+        for offset in 0..content.len() {
             self.rows.push(Row::Body {
                 index: base + offset,
             });
         }
-        self.body.extend(visible);
+        self.body.extend(content);
     }
 
-    /// The whole conversation as rows, before the scroll window is applied.
-    fn content(&self, thread: usize, body_width: usize) -> Vec<ContentRow> {
+    /// The whole conversation as rows.
+    fn content(&self, thread: usize, body_width: usize) -> Vec<BodyRow> {
         let review = &self.threads[thread];
         let theme = self.view.theme;
         let mut content = Vec::new();
@@ -801,55 +734,42 @@ impl Builder<'_> {
             // The seam is inset behind the rail and drawn back, so it stays
             // plainly weaker than the rule between two whole threads.
             if comment_index > 0 {
-                content.push(ContentRow {
+                content.push(BodyRow {
                     spans: vec![card_span(
                         "┄".repeat(body_width),
                         theme.dim,
                         Modifier::empty(),
                         theme,
                     )],
-                    comment_index,
-                    is_header: true,
                 });
             }
 
-            content.push(ContentRow {
-                spans: comment_header(review, comment_index, theme, false),
-                comment_index,
-                is_header: true,
+            content.push(BodyRow {
+                spans: comment_header(review, comment_index, theme),
             });
 
             for block in
                 markdown::render_blocks(&comment.body, body_width, theme)
             {
                 match block {
-                    MarkdownBlock::Text(line) => content.push(ContentRow {
-                        spans: line.spans,
-                        comment_index,
-                        is_header: false,
-                    }),
+                    MarkdownBlock::Text(line) => {
+                        content.push(BodyRow { spans: line.spans });
+                    }
                     MarkdownBlock::Image { url, alt } => {
-                        content.extend(self.image_rows(
-                            &url,
-                            &alt,
-                            comment_index,
-                            body_width,
-                        ));
+                        content.extend(self.image_rows(&url, &alt, body_width));
                     }
                 }
             }
         }
 
         if content.is_empty() {
-            content.push(ContentRow {
+            content.push(BodyRow {
                 spans: vec![card_span(
                     "no comments",
                     theme.muted,
                     Modifier::empty(),
                     theme,
                 )],
-                comment_index: 0,
-                is_header: true,
             });
         }
 
@@ -862,76 +782,12 @@ impl Builder<'_> {
         &self,
         url: &str,
         alt: &str,
-        comment_index: usize,
         body_width: usize,
-    ) -> Vec<ContentRow> {
+    ) -> Vec<BodyRow> {
         markdown::image_lines(url, alt, None, body_width, self.view.theme)
             .into_iter()
-            .map(|line| ContentRow {
-                spans: line.spans,
-                comment_index,
-                is_header: false,
-            })
+            .map(|line| BodyRow { spans: line.spans })
             .collect()
-    }
-}
-
-/// A conversation row before windowing. `comment_index` and `is_header` only
-/// matter while deciding whether a scrolled window needs a continued header.
-struct ContentRow {
-    spans: Vec<Span<'static>>,
-    comment_index: usize,
-    is_header: bool,
-}
-
-/// Rows an expanded conversation may occupy before it starts scrolling: about
-/// two thirds of the pane, but never so much that the diff disappears.
-pub fn thread_window(height: usize) -> usize {
-    (height.saturating_mul(2) / 3)
-        .max(1)
-        .min(height.saturating_sub(6).max(1))
-}
-
-/// The furthest the window may start and still reach the conversation's last
-/// line. A window that has to reprint a header gives up one row of text for it,
-/// so the plain arithmetic falls one short.
-fn scroll_limit(
-    content: &[ContentRow],
-    continued: &[Vec<Span<'static>>],
-    window: usize,
-) -> usize {
-    let plain = content.len().saturating_sub(window);
-    if plain == 0 {
-        return 0;
-    }
-
-    let row = &content[plain];
-    if row.is_header || continued.get(row.comment_index).is_none() {
-        return plain;
-    }
-
-    plain + 1
-}
-
-/// Marks the run of rows the scrollbar thumb covers. A conversation that fits
-/// its window has nothing to mark, which is what makes the bright run mean
-/// "there is more of this".
-fn mark_thumb(
-    visible: &mut [BodyRow],
-    start: usize,
-    limit: usize,
-    total: usize,
-) {
-    if limit == 0 || visible.is_empty() {
-        return;
-    }
-
-    let height = visible.len();
-    let thumb = (height * height / total).clamp(1, height);
-    let top = start * (height - thumb) / limit;
-
-    for row in &mut visible[top..(top + thumb).min(height)] {
-        row.is_thumb = true;
     }
 }
 
@@ -947,7 +803,6 @@ fn comment_header(
     thread: &ReviewThread,
     comment_index: usize,
     theme: Theme,
-    continued: bool,
 ) -> Vec<Span<'static>> {
     let Some(comment) = thread.comments.get(comment_index) else {
         return Vec::new();
@@ -963,9 +818,6 @@ fn comment_header(
     if !date.is_empty() {
         header.push_str(" · ");
         header.push_str(&date);
-    }
-    if continued {
-        header.push_str(" · continued");
     }
 
     vec![card_span(header, theme.heading, Modifier::BOLD, theme)]
@@ -1038,73 +890,6 @@ mod tests {
             .into_iter()
             .map(|stop| (stop.source, stop.card))
             .collect()
-    }
-
-    fn comment(author: &str, body: &str) -> prtui_core::Comment {
-        prtui_core::Comment {
-            id: Arc::from("C_1"),
-            reply_target: None,
-            author: author.into(),
-            body: body.into(),
-            created_at: "2024-04-29T14:06:54Z".into(),
-            is_pending: false,
-        }
-    }
-
-    /// A card that grows or shrinks as the reader scrolls shifts the diff under
-    /// it on every keystroke, and the text it holds moves by something other
-    /// than what was asked for.
-    #[test]
-    fn an_open_conversation_keeps_its_height_at_every_scroll_position() {
-        let file = patch(vec![
-            line(LineKind::Hunk, None, None),
-            line(LineKind::Context, Some(1), Some(1)),
-        ]);
-        let mut review = thread("t", Side::Right, 1);
-        review.comments = (0..6)
-            .map(|index| {
-                comment("williammartin", &format!("Comment {index} body text"))
-            })
-            .collect();
-
-        let card = Card::Thread(review.id.clone());
-        let window = 8;
-        let mut heights = Vec::new();
-        let mut limit;
-        let mut scroll = 0;
-
-        loop {
-            let rows = Rows::build(
-                &file,
-                std::slice::from_ref(&review),
-                View {
-                    expanded: Some(&card),
-                    scroll,
-                    width: 80,
-                    window,
-                    theme: Theme::dark(),
-                    drafts: &[],
-                    gaps: &[],
-                },
-            );
-
-            heights.push(
-                (0..rows.len())
-                    .filter(|&row| {
-                        matches!(rows.get(row), Some(Row::Body { .. }))
-                    })
-                    .count(),
-            );
-            limit = rows.body_limit();
-
-            if scroll >= limit {
-                break;
-            }
-            scroll += 1;
-        }
-
-        assert!(limit > 0, "the fixture has to overflow its window");
-        assert_eq!(heights, vec![window; heights.len()]);
     }
 
     #[test]
@@ -1209,9 +994,7 @@ mod tests {
             &threads,
             View {
                 expanded: None,
-                scroll: 0,
                 width: 80,
-                window: 8,
                 theme: Theme::dark(),
                 drafts: &[],
                 gaps: &[],

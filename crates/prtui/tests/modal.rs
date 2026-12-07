@@ -974,38 +974,38 @@ fn enter_toggles_the_focused_thread() {
 }
 
 #[test]
-fn expanded_thread_movement_scrolls_without_losing_focus() {
+fn movement_walks_every_line_of_an_expanded_thread() {
     let mut app = load();
     let mut thread = park_on_unresolved_thread(&mut app);
-
-    // Long enough that the conversation genuinely overflows its window, which
-    // is what gives the motion something to scroll.
     thread.comments[0].body =
         (1..=40).fold(String::new(), |mut body, index| {
             let _ = writeln!(body, "line {index}\n");
             body
         });
     set_threads_for_path(&mut app, &thread.path, vec![thread.clone()]);
+    let anchor = app.view().cursor;
+    let card = Card::Thread(thread.id.clone());
 
     press(&mut app, "j");
     let mut input = InputRouter::default();
     send(&mut input, &mut app, KeyCode::Enter.into());
-    assert!(app.view().expanded_card.is_some());
-    assert!(layout_of(&app).rows.body_limit() > 4);
+    let height = layout_of(&app).rows.card_height(&card);
+    assert!(height > 40, "the whole conversation is drawn");
+
+    for line in 1..height {
+        press(&mut app, "j");
+        assert_eq!(app.view().card_line, line);
+        assert_eq!(focused_thread(&app), Some(&*thread.id));
+    }
 
     press(&mut app, "j");
-    assert_eq!(app.view().thread_scroll, 1);
-    assert_eq!(focused_thread(&app), Some(&*thread.id));
-    assert_eq!(
-        app.view()
-            .expanded_card
-            .and_then(Card::thread)
-            .map(|id| &**id),
-        Some(&*thread.id)
-    );
+    assert_eq!(app.view().cursor, anchor + 1);
+    assert!(app.view().focused_card.is_none());
+    assert_eq!(app.view().expanded_card, Some(&card));
 
     press(&mut app, "k");
-    assert_eq!(app.view().thread_scroll, 0);
+    assert_eq!(focused_thread(&app), Some(&*thread.id));
+    assert_eq!(app.view().card_line, height - 1);
 }
 
 #[test]

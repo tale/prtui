@@ -133,6 +133,7 @@ pub struct Focus<'a> {
     pub selection: Option<Selection>,
     pub pane: Pane,
     pub card: Option<&'a Card>,
+    pub card_line: usize,
     pub expanded: Option<&'a Card>,
     pub query: Option<Query<'a>>,
 }
@@ -149,7 +150,7 @@ impl Focus<'_> {
     }
 
     pub fn is_thread_focused(&self, id: &str) -> bool {
-        self.card.is_some_and(|card| card.is_thread(id))
+        self.card_line == 0 && self.card.is_some_and(|card| card.is_thread(id))
     }
 
     pub fn is_thread_expanded(&self, id: &str) -> bool {
@@ -157,7 +158,7 @@ impl Focus<'_> {
     }
 
     pub fn is_draft_focused(&self, id: u64) -> bool {
-        self.card.is_some_and(|card| card.is_draft(id))
+        self.card_line == 0 && self.card.is_some_and(|card| card.is_draft(id))
     }
 
     pub fn is_draft_expanded(&self, id: u64) -> bool {
@@ -359,7 +360,8 @@ struct NavigationState {
     cursor: usize,
     focused_card: Option<Card>,
     expanded_card: Option<Card>,
-    thread_scroll: usize,
+    /// 0 is the summary, then one per body row.
+    card_line: usize,
     diff_scroll: usize,
     pane: Pane,
     is_files_visible: bool,
@@ -383,7 +385,7 @@ impl Default for NavigationState {
             cursor: 0,
             focused_card: None,
             expanded_card: None,
-            thread_scroll: 0,
+            card_line: 0,
             diff_scroll: 0,
             pane: Pane::Files,
             is_files_visible: true,
@@ -959,6 +961,7 @@ impl App {
             selection: self.navigation.selection,
             pane: self.navigation.pane,
             card: self.navigation.focused_card.as_ref(),
+            card_line: self.navigation.card_line,
             expanded: self.navigation.expanded_card.as_ref(),
             query: self.live_query(),
         }
