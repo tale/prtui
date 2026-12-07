@@ -1,4 +1,5 @@
 use super::Theme;
+use crate::text::measure::clip_text_to_budget;
 use crate::text::wrap;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
@@ -374,7 +375,9 @@ impl Builder {
             } else {
                 self.theme.code
             };
-            self.append(line, Style::default().fg(color));
+            // A terminal draws a tab as nothing, so it would lose the indent.
+            let (line, _) = clip_text_to_budget(line, usize::MAX, 0);
+            self.append(line.into_owned(), Style::default().fg(color));
             self.current.preserve_whitespace = true;
             self.finish_line();
         }
@@ -947,6 +950,14 @@ fn main() {
         assert!(text.contains("┌─ diff"));
         assert!(text.contains("│ -old"));
         assert!(text.contains("│ +new"));
+    }
+
+    #[test]
+    fn code_blocks_expand_tabs() {
+        let lines =
+            render("```go\nfunc f() {\n\treturn\n}\n```", 80, Theme::dark());
+
+        assert!(rendered_text(&lines).contains("│     return"));
     }
 
     /// Review bots lean on markup GitHub hides: comments, closed details, and

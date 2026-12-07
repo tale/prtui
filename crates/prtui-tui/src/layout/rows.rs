@@ -12,7 +12,7 @@
 //! length depends on how its markdown wraps — that content is rendered here
 //! because its row count is a layout fact.
 
-use crate::app::draft::Draft;
+use crate::app::draft::{Draft, Sync};
 use crate::app::{Card, Folds};
 use crate::expand::Gap;
 use crate::renderer::Theme;
@@ -29,12 +29,8 @@ use std::borrow::Cow;
 /// numbers, the draft or thread mark, and the sigil.
 pub const GUTTER: usize = 12;
 
-/// Columns an expanded body gives up to the rail beside it.
-///
-/// The rail sits two columns in from the card's own marker so it nests under
-/// the summary rather than lining up with the markers of the threads stacked
-/// around it.
-pub const BODY_INDENT: usize = 4;
+/// Columns the border takes at the start of every card row.
+pub const BORDER: usize = 2;
 
 /// Which pile a thread sits in. Open threads are what review is about, so they
 /// sort and render ahead of the settled ones.
@@ -76,6 +72,24 @@ impl ThreadState {
     pub const fn is_settled(self) -> bool {
         !matches!(self, Self::Open)
     }
+
+    pub const fn color(self, theme: Theme) -> Color {
+        match self {
+            Self::Open => theme.purple,
+            Self::Resolved => theme.success,
+            Self::Outdated => theme.warning,
+        }
+    }
+}
+
+/// How far a draft has got towards the copy GitHub holds: waiting, saved, or
+/// refused. The gutter and the card have to agree on it.
+pub const fn draft_tint(sync: &Sync, theme: Theme) -> Color {
+    match sync {
+        Sync::Failed(_) => theme.danger,
+        Sync::Synced => theme.cyan,
+        _ => theme.dim,
+    }
 }
 
 /// One row of the diff pane.
@@ -110,6 +124,7 @@ pub enum Row {
 #[derive(Debug, Clone)]
 pub struct BodyRow {
     pub spans: Vec<Span<'static>>,
+    pub border: Color,
 }
 
 /// A card paired with the source line it hangs under, in the order the cursor
@@ -639,16 +654,14 @@ impl Builder<'_> {
             markdown::render_blocks(&pending.body, body_width, view.theme)
         {
             match block {
-                MarkdownBlock::Text(line) => {
-                    content.push(BodyRow { spans: line.spans });
-                }
+                MarkdownBlock::Text(line) => content.push(line.spans),
                 MarkdownBlock::Image { url, alt } => {
                     content.extend(self.image_rows(&url, &alt, body_width));
                 }
             }
         }
 
-        self.emit_body(content);
+        self.emit_body(content, draft_tint(&pending.sync, view.theme));
     }
 
     /// Threads sharing a line are drawn as one pile per state, open first.
@@ -694,7 +707,7 @@ impl Builder<'_> {
     /// Rows an expanded body has to fit its text into, once the card's frame is
     /// taken off. A pane too narrow for any of it has nothing to draw.
     fn body_width(&self) -> Option<usize> {
-        let width = self.card_width().saturating_sub(BODY_INDENT);
+        let width = self.card_width().saturating_sub(BORDER);
 
         (width > 0).then_some(width)
     }
@@ -709,21 +722,29 @@ impl Builder<'_> {
         };
 
         let content = self.content(thread, body_width);
-        self.emit_body(content);
+        let border =
+            ThreadState::of(&self.threads[thread]).color(self.view.theme);
+        self.emit_body(content, border);
     }
 
-    fn emit_body(&mut self, content: Vec<BodyRow>) {
+    fn emit_body(&mut self, content: Vec<Vec<Span<'static>>>, border: Color) {
         let base = self.body.len();
         for offset in 0..content.len() {
             self.rows.push(Row::Body {
                 index: base + offset,
             });
         }
-        self.body.extend(content);
+        self.body
+            .extend(content.into_iter().map(|spans| BodyRow { spans, border }));
     }
 
-    /// The whole conversation as rows.
-    fn content(&self, thread: usize, body_width: usize) -> Vec<BodyRow> {
+    /// The whole conversation as rows. The summary row carries the first
+    /// comment's header.
+    fn content(
+        &self,
+        thread: usize,
+        body_width: usize,
+    ) -> Vec<Vec<Span<'static>>> {
         let review = &self.threads[thread];
         let theme = self.view.theme;
         let mut content = Vec::new();
@@ -734,30 +755,23 @@ impl Builder<'_> {
             // forth. A blank row is not enough on its own: beside the card's
             // own background it reads as nothing at all.
             //
-            // The seam is inset behind the rail and drawn back, so it stays
-            // plainly weaker than the rule between two whole threads.
+            // The seam is drawn back, so it stays plainly weaker than the
+            // rule between two whole threads.
             if comment_index > 0 {
-                content.push(BodyRow {
-                    spans: vec![card_span(
-                        "┄".repeat(body_width),
-                        theme.dim,
-                        Modifier::empty(),
-                        theme,
-                    )],
-                });
+                content.push(vec![card_span(
+                    "┄".repeat(body_width),
+                    theme.dim,
+                    Modifier::empty(),
+                    theme,
+                )]);
+                content.push(comment_header(review, comment_index, theme));
             }
-
-            content.push(BodyRow {
-                spans: comment_header(review, comment_index, theme),
-            });
 
             for block in
                 markdown::render_blocks(&comment.body, body_width, theme)
             {
                 match block {
-                    MarkdownBlock::Text(line) => {
-                        content.push(BodyRow { spans: line.spans });
-                    }
+                    MarkdownBlock::Text(line) => content.push(line.spans),
                     MarkdownBlock::Image { url, alt } => {
                         content.extend(self.image_rows(&url, &alt, body_width));
                     }
@@ -765,15 +779,13 @@ impl Builder<'_> {
             }
         }
 
-        if content.is_empty() {
-            content.push(BodyRow {
-                spans: vec![card_span(
-                    "no comments",
-                    theme.muted,
-                    Modifier::empty(),
-                    theme,
-                )],
-            });
+        if review.comments.is_empty() {
+            content.push(vec![card_span(
+                "no comments",
+                theme.muted,
+                Modifier::empty(),
+                theme,
+            )]);
         }
 
         content
@@ -786,10 +798,10 @@ impl Builder<'_> {
         url: &str,
         alt: &str,
         body_width: usize,
-    ) -> Vec<BodyRow> {
+    ) -> Vec<Vec<Span<'static>>> {
         markdown::image_lines(url, alt, None, body_width, self.view.theme)
             .into_iter()
-            .map(|line| BodyRow { spans: line.spans })
+            .map(|line| line.spans)
             .collect()
     }
 }
@@ -812,11 +824,7 @@ fn comment_header(
     };
 
     let date = crate::datetime::format_local(&comment.created_at);
-    let mut header = if comment_index == 0 {
-        format!("@{}", comment.author)
-    } else {
-        format!("↳ @{}", comment.author)
-    };
+    let mut header = format!("↳ @{}", comment.author);
 
     if !date.is_empty() {
         header.push_str(" · ");
@@ -837,7 +845,7 @@ pub fn card_span(
     Span::styled(
         text,
         Style::default()
-            .bg(theme.hunk)
+            .bg(theme.card)
             .fg(color)
             .add_modifier(modifier),
     )

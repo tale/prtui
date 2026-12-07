@@ -570,7 +570,7 @@ fn code_line<'a>(
     // held on the server now, so the two can be out of step.
     let (marker, marker_color) = match (draft, has_thread) {
         (Some(draft), _) => {
-            (draft.sync.marker(), draft_tint(&draft.sync, theme))
+            (draft.sync.marker(), rows::draft_tint(&draft.sync, theme))
         }
         (None, true) => (" ◆", theme.purple),
         _ => ("  ", theme.dim),
@@ -721,26 +721,8 @@ fn split_by_matches(
     pieces
 }
 
-const fn state_color(state: ThreadState, theme: Theme) -> Color {
-    match state {
-        ThreadState::Open => theme.purple,
-        ThreadState::Resolved => theme.success,
-        ThreadState::Outdated => theme.warning,
-    }
-}
-
 fn card_indent(width: usize) -> usize {
     GUTTER.min(width.saturating_sub(1))
-}
-
-/// How far a draft has got towards the copy GitHub holds: waiting, saved, or
-/// refused. The gutter and the card have to agree on it.
-const fn draft_tint(sync: &Sync, theme: Theme) -> Color {
-    match sync {
-        Sync::Failed(_) => theme.danger,
-        Sync::Synced => theme.cyan,
-        _ => theme.dim,
-    }
 }
 
 /// A pending remark of the reader's own, under the line it answers to — or, for
@@ -763,7 +745,7 @@ fn draft_line(
     };
 
     let indent = card_indent(width);
-    let card_width = width.saturating_sub(indent);
+    let card_width = width.saturating_sub(indent + rows::BORDER);
     let is_focused = focus.is_draft_focused(draft.id);
     let is_expanded = focus.folds.is_open(&Card::Draft(draft.id), false);
 
@@ -784,7 +766,7 @@ fn draft_line(
         comment_summary(&draft.body, theme)
     };
 
-    let tint = draft_tint(&draft.sync, theme);
+    let tint = rows::draft_tint(&draft.sync, theme);
     let marker = draft.sync.marker().trim();
     let prefix = if is_expanded {
         format!("{marker} ▾ ")
@@ -808,6 +790,7 @@ fn draft_line(
             rows::card_span(summary, theme.code, Modifier::empty(), theme),
             rows::card_span(suffix, tint, Modifier::empty(), theme),
         ],
+        Some(tint),
         theme,
         is_focused,
     )
@@ -827,6 +810,7 @@ fn divider_line(width: usize, theme: Theme) -> Line<'static> {
             Modifier::empty(),
             theme,
         )],
+        None,
         theme,
         false,
     )
@@ -841,7 +825,7 @@ fn summary_line(
     theme: Theme,
 ) -> Line<'static> {
     let indent = card_indent(width);
-    let card_width = width.saturating_sub(indent);
+    let card_width = width.saturating_sub(indent + rows::BORDER);
     let is_focused = focus.is_thread_focused(&thread.id);
     let is_expanded = focus
         .folds
@@ -856,25 +840,30 @@ fn summary_line(
         (theme.heading, theme.code)
     };
 
-    // An expanded card gives its one line to the conversation's shape instead
-    // of repeating the first comment, which is about to be printed underneath.
     let prefix = if is_expanded {
         format!("{} ▾ ", state.marker())
     } else {
         format!("{} ▸ ", state.marker())
     };
-    let author = if is_expanded {
-        String::new()
-    } else {
-        truncate(&rows::author_of(thread), author_width)
-    };
+    let author = truncate(&rows::author_of(thread), author_width);
     // The author column and the gap after it, held even by a short name so the
     // summaries down a stack start together.
-    let author_column = if is_expanded { 0 } else { author_width + 2 };
+    let author_column = if is_expanded {
+        text_width(&author)
+    } else {
+        author_width + 2
+    };
     let pad = author_column.saturating_sub(text_width(&author));
 
+    // Expanded, this row is the first comment's header.
     let summary = if is_expanded {
-        comment_count(thread.comments.len())
+        thread
+            .comments
+            .first()
+            .map(|comment| crate::datetime::format_local(&comment.created_at))
+            .filter(|date| !date.is_empty())
+            .map(|date| format!(" · {date}"))
+            .unwrap_or_default()
     } else {
         thread.comments.first().map_or_else(
             || "no comment body".into(),
@@ -899,12 +888,7 @@ fn summary_line(
         indent,
         width,
         vec![
-            rows::card_span(
-                prefix,
-                state_color(state, theme),
-                Modifier::BOLD,
-                theme,
-            ),
+            rows::card_span(prefix, state.color(theme), Modifier::BOLD, theme),
             rows::card_span(author, author_color, Modifier::BOLD, theme),
             rows::card_span(
                 " ".repeat(pad),
@@ -921,6 +905,7 @@ fn summary_line(
             ),
             rows::card_span(tail, theme.muted, Modifier::empty(), theme),
         ],
+        Some(state.color(theme)),
         theme,
         is_focused,
     )
@@ -961,20 +946,14 @@ fn body_row(
         return Line::default();
     };
 
-    let mut spans = body.spans.clone();
-    spans.insert(
-        0,
-        rows::card_span("  │ ", theme.dim, Modifier::empty(), theme),
-    );
-
-    thread_card_line(card_indent(width), width, spans, theme, is_focused)
-}
-
-fn comment_count(count: usize) -> String {
-    match count {
-        1 => "1 comment".into(),
-        count => format!("{count} comments"),
-    }
+    thread_card_line(
+        card_indent(width),
+        width,
+        body.spans.clone(),
+        Some(body.border),
+        theme,
+        is_focused,
+    )
 }
 
 fn comment_summary(body: &str, theme: Theme) -> String {
@@ -994,10 +973,16 @@ fn thread_card_line(
     indent: usize,
     width: usize,
     mut spans: Vec<Span<'static>>,
+    border: Option<Color>,
     theme: Theme,
     is_focused: bool,
 ) -> Line<'static> {
-    let background = if is_focused { theme.cursor } else { theme.hunk };
+    if let Some(border) = border {
+        spans
+            .insert(0, rows::card_span("▌ ", border, Modifier::empty(), theme));
+    }
+
+    let background = if is_focused { theme.cursor } else { theme.card };
     for span in &mut spans {
         if is_focused || span.style.bg.is_none() {
             span.style = span.style.bg(background);
