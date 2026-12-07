@@ -1747,6 +1747,44 @@ fn comment_jump_reports_when_there_are_none() {
     assert_eq!(app.view().status, "no more comments");
 }
 
+fn thread_count(app: &App) -> usize {
+    app.view().threads_by_path.values().map(Vec::len).sum()
+}
+
+#[test]
+fn threads_show_as_they_arrive_on_the_first_load_only() {
+    let mut app = App::new();
+    app.start();
+    app.set_files(parse_files(include_bytes!("fixtures/files.json")).unwrap());
+    let meta = parse_meta(include_bytes!("fixtures/meta.json")).unwrap();
+    let mut partial = meta.clone();
+    partial.threads.truncate(1);
+
+    app.receive(AppMessage::PartialMeta {
+        generation: 1,
+        meta: Box::new(partial.clone()),
+    });
+    assert_eq!(thread_count(&app), 1);
+
+    let total = meta.threads.len();
+    app.receive(AppMessage::Meta {
+        generation: 1,
+        outcome: Ok(Box::new(meta)),
+    });
+    assert_eq!(thread_count(&app), total);
+
+    act(&mut app, &Action::Refresh);
+    assert!(
+        app.take_effects()
+            .contains(&Effect::FetchMeta { generation: 2 })
+    );
+    app.receive(AppMessage::PartialMeta {
+        generation: 2,
+        meta: Box::new(partial),
+    });
+    assert_eq!(thread_count(&app), total);
+}
+
 #[test]
 fn comment_jump_points_at_resolved_threads_when_no_open_ones_are_left() {
     let mut app = App::new();

@@ -44,6 +44,11 @@ pub enum Message {
         generation: u64,
         outcome: Result<Box<Meta>, String>,
     },
+    /// The whole conversations a fetch has read so far.
+    PartialMeta {
+        generation: u64,
+        meta: Box<Meta>,
+    },
     Summary {
         generation: u64,
         outcome: Result<Box<Summary>, String>,
@@ -101,6 +106,10 @@ impl MetaFetch {
         if self.is_in_flight {
             self.is_stale = true;
         }
+    }
+
+    const fn is_current(&self, generation: u64) -> bool {
+        self.is_in_flight && !self.is_stale && generation == self.generation
     }
 
     const fn complete(&mut self, generation: u64) -> MetaCompletion {
@@ -172,6 +181,10 @@ impl Loading {
 
     pub const fn invalidate_meta(&mut self) {
         self.meta.invalidate();
+    }
+
+    pub const fn accepts_partial_meta(&self, generation: u64) -> bool {
+        self.is_meta_pending && self.meta.is_current(generation)
     }
 
     pub const fn complete_meta(&mut self, generation: u64) -> MetaCompletion {

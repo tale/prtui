@@ -730,7 +730,12 @@ impl Provider for GitLab {
         fetch_range(repo, base, head).await
     }
 
-    async fn fetch_meta(self, repo: &Repo, number: u32) -> Result<Meta> {
+    async fn fetch_meta(
+        self,
+        repo: &Repo,
+        number: u32,
+        _progress: impl FnMut(Meta) + Send + 'static,
+    ) -> Result<Meta> {
         fetch_meta(repo, number).await
     }
 

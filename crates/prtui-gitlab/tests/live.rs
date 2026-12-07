@@ -18,7 +18,7 @@ fn target() -> Result<(prtui_core::Repo, u32)> {
 async fn read_live_merge_request() -> Result<()> {
     let (repo, number) = target()?;
     let files = GitLab.fetch_files(&repo, number).await?;
-    let meta = GitLab.fetch_meta(&repo, number).await?;
+    let meta = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     let overview = GitLab.fetch_overview(&repo, number).await?;
     let listing = GitLab.repository_pull_requests(repo.clone(), true).await?;
     let listed = listing
@@ -119,7 +119,7 @@ async fn exercise_live_review() -> Result<()> {
         "set PRTUI_GITLAB_TEST_WRITE=yes to authorize test comments"
     );
     let files = GitLab.fetch_files(&repo, number).await?;
-    let before = GitLab.fetch_meta(&repo, number).await?;
+    let before = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     anyhow::ensure!(
         before.pending_review.is_none(),
         "use an MR without existing drafts"
@@ -247,7 +247,7 @@ async fn exercise_live_review() -> Result<()> {
             println!("created {}/{}", index + 1, cases.len());
         }
     }
-    let drafts = GitLab.fetch_meta(&repo, number).await?;
+    let drafts = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     for (index, id, _) in &created {
         let thread = drafts
             .threads
@@ -303,7 +303,7 @@ async fn exercise_live_review() -> Result<()> {
             )
             .await?;
     }
-    let edited = GitLab.fetch_meta(&repo, number).await?;
+    let edited = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     for (index, id, _) in created.iter().step_by(17) {
         let thread = edited
             .threads
@@ -320,7 +320,7 @@ async fn exercise_live_review() -> Result<()> {
     GitLab
         .delete_comment(&repo, Arc::clone(&deleted_id))
         .await?;
-    let after_delete = GitLab.fetch_meta(&repo, number).await?;
+    let after_delete = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     assert!(
         !after_delete
             .threads
@@ -338,7 +338,7 @@ async fn exercise_live_review() -> Result<()> {
             format!("{prefix}: review lifecycle test"),
         )
         .await?;
-    let published = GitLab.fetch_meta(&repo, number).await?;
+    let published = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     let threads: Vec<_> = published
         .threads
         .iter()
@@ -375,7 +375,7 @@ async fn exercise_live_review() -> Result<()> {
             GitLab
                 .set_resolved(&repo, Arc::clone(&thread.id), true)
                 .await?;
-            let resolved = GitLab.fetch_meta(&repo, number).await?;
+            let resolved = GitLab.fetch_meta(&repo, number, |_| {}).await?;
             assert!(
                 resolved
                     .threads
@@ -387,7 +387,7 @@ async fn exercise_live_review() -> Result<()> {
             GitLab
                 .set_resolved(&repo, Arc::clone(&thread.id), false)
                 .await?;
-            let unresolved = GitLab.fetch_meta(&repo, number).await?;
+            let unresolved = GitLab.fetch_meta(&repo, number, |_| {}).await?;
             assert!(
                 !unresolved
                     .threads
@@ -405,7 +405,7 @@ async fn exercise_live_review() -> Result<()> {
             )
             .await?;
     }
-    let meta = GitLab.fetch_meta(&repo, number).await?;
+    let meta = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     assert!(meta.threads.iter().any(|thread| {
         thread
             .comments
@@ -480,7 +480,7 @@ async fn compare_live_positions() -> Result<()> {
             ));
         }
     }
-    let meta = GitLab.fetch_meta(&repo, number).await?;
+    let meta = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     let mut checked = 0;
     for (id, position) in raw {
         if position["line_range"].get("start").is_none() {
@@ -543,7 +543,7 @@ async fn exercise_live_review_edges() -> Result<()> {
         "set PRTUI_GITLAB_TEST_WRITE=yes"
     );
     let files = GitLab.fetch_files(&repo, number).await?;
-    let before = GitLab.fetch_meta(&repo, number).await?;
+    let before = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     anyhow::ensure!(
         before.pending_review.is_none(),
         "use an MR without existing drafts"
@@ -577,7 +577,7 @@ async fn exercise_live_review_edges() -> Result<()> {
             body.clone(),
         )
         .await?;
-    let after = GitLab.fetch_meta(&repo, number).await?;
+    let after = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     let comment = after
         .discussion
         .iter()
@@ -629,7 +629,7 @@ async fn exercise_live_review_states() -> Result<()> {
         .as_str()
         .or_else(|| viewer["username"].as_str())
         .context("current user has no name")?;
-    let meta = GitLab.fetch_meta(&repo, number).await?;
+    let meta = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     anyhow::ensure!(
         meta.pending_review.is_none(),
         "use an MR without existing drafts"
@@ -689,7 +689,7 @@ async fn exercise_live_review_states() -> Result<()> {
             format!("{prefix}: requested changes with a draft"),
         )
         .await?;
-    let published = GitLab.fetch_meta(&repo, number).await?;
+    let published = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     assert!(published.pending_review.is_none());
     assert!(
         published
@@ -747,7 +747,7 @@ async fn reports_unrecorded_live_review() -> Result<()> {
     let project = std::env::var("PRTUI_GITLAB_TEST_PROJECT_ID")?;
     let host = prtui_gitlab::host_of(&repo);
     let endpoint = format!("projects/{project}/merge_requests/{number}");
-    let meta = GitLab.fetch_meta(&repo, number).await?;
+    let meta = GitLab.fetch_meta(&repo, number, |_| {}).await?;
     anyhow::ensure!(
         meta.pending_review.is_none(),
         "use an MR without existing drafts"

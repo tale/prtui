@@ -1221,12 +1221,12 @@ fn drain_threads(
     connection: &mut serde_json::Value,
     mut ids_after: impl FnMut(&str) -> Result<serde_json::Value>,
     threads: impl Fn(&[String]) -> Result<serde_json::Value> + Sync,
+    mut on_page: impl FnMut(&serde_json::Value),
 ) -> Result<()> {
     let Some(mut cursor) = next_cursor(connection) else {
         return Ok(());
     };
 
-    let mut pages = Vec::new();
     std::thread::scope(|scope| -> Result<()> {
         let mut tasks = std::collections::VecDeque::new();
 
@@ -1247,7 +1247,8 @@ fn drain_threads(
             if tasks.len() == THREAD_CONCURRENCY
                 && let Some(task) = tasks.pop_front()
             {
-                pages.push(join_threads(task)?);
+                append_threads(connection, join_threads(task)?)?;
+                on_page(connection);
             }
             let threads = &threads;
             tasks.push_back(scope.spawn(move || threads(&ids)));
@@ -1260,22 +1261,26 @@ fn drain_threads(
         }
 
         for task in tasks {
-            pages.push(join_threads(task)?);
+            append_threads(connection, join_threads(task)?)?;
+            on_page(connection);
         }
         Ok(())
-    })?;
+    })
+}
 
+fn append_threads(
+    connection: &mut serde_json::Value,
+    page: serde_json::Value,
+) -> Result<()> {
+    let serde_json::Value::Array(nodes) = page else {
+        bail!("a page of threads arrived with no nodes");
+    };
     let held = connection["nodes"]
         .as_array_mut()
         .context("a connection arrived with no nodes")?;
-    for page in pages {
-        let serde_json::Value::Array(nodes) = page else {
-            bail!("a page of threads arrived with no nodes");
-        };
-        // A thread deleted since its id was listed comes back as null.
-        held.extend(nodes.into_iter().filter(|node| !node.is_null()));
-    }
 
+    // A thread deleted since its id was listed comes back as null.
+    held.extend(nodes.into_iter().filter(|node| !node.is_null()));
     Ok(())
 }
 
@@ -1297,6 +1302,7 @@ fn complete_meta(
     token: Option<&str>,
     variables: &serde_json::Value,
     value: &mut serde_json::Value,
+    mut progress: impl FnMut(&serde_json::Value),
 ) -> Result<()> {
     let pr = &mut value["data"]["repository"]["pullRequest"];
     if pr.is_null() {
@@ -1325,9 +1331,26 @@ fn complete_meta(
         })?;
     }
 
+    let mut threads = pr["reviewThreads"].take();
+    if let Some(nodes) = threads["nodes"].as_array_mut() {
+        complete_comments(url, token, nodes)?;
+    }
+
+    // Only whole threads are handed over, so a snapshot never shows a
+    // conversation cut short.
+    let mut snapshot = |threads: &serde_json::Value| {
+        let mut value = value.clone();
+        value["data"]["repository"]["pullRequest"]["reviewThreads"] =
+            threads.clone();
+        progress(&value);
+    };
+    if next_cursor(&threads).is_some() {
+        snapshot(&threads);
+    }
+
     let what = "fetching review threads";
     drain_threads(
-        &mut pr["reviewThreads"],
+        &mut threads,
         |after| {
             let mut answer = page(MORE_THREAD_IDS_QUERY, what, after)?;
 
@@ -1345,14 +1368,24 @@ fn complete_meta(
                 Retry::Transient,
             )?;
 
-            Ok(answer["data"]["nodes"].take())
+            let mut nodes = answer["data"]["nodes"].take();
+            if let Some(nodes) = nodes.as_array_mut() {
+                complete_comments(url, token, nodes)?;
+            }
+            Ok(nodes)
         },
+        &mut snapshot,
     )?;
 
-    let Some(threads) = pr["reviewThreads"]["nodes"].as_array_mut() else {
-        return Ok(());
-    };
+    value["data"]["repository"]["pullRequest"]["reviewThreads"] = threads;
+    Ok(())
+}
 
+fn complete_comments(
+    url: &str,
+    token: Option<&str>,
+    threads: &mut [serde_json::Value],
+) -> Result<()> {
     for thread in threads {
         let Some(id) = thread["id"].as_str().map(str::to_owned) else {
             continue;
@@ -1410,7 +1443,11 @@ fn complete_overview(
 
 /// PR metadata plus review threads, in one round trip plus whatever the caps
 /// on its connections left behind.
-async fn fetch_meta(repo: &Repo, number: u32) -> Result<Meta> {
+async fn fetch_meta(
+    repo: &Repo,
+    number: u32,
+    mut progress: impl FnMut(Meta) + Send + 'static,
+) -> Result<Meta> {
     let token = token(repo.host.as_deref()).await;
     let url = graphql_url(repo);
     let variables = serde_json::json!({
@@ -1429,7 +1466,17 @@ async fn fetch_meta(repo: &Repo, number: u32) -> Result<Meta> {
             Retry::Transient,
         )?;
 
-        complete_meta(&url, token.as_deref(), &variables, &mut value)?;
+        complete_meta(
+            &url,
+            token.as_deref(),
+            &variables,
+            &mut value,
+            |snapshot| {
+                if let Ok(meta) = wire::meta(snapshot.clone()) {
+                    progress(meta);
+                }
+            },
+        )?;
 
         wire::meta(value)
     })
@@ -2095,8 +2142,13 @@ impl Provider for GitHub {
         fetch_range(repo, base, head).await
     }
 
-    async fn fetch_meta(self, repo: &Repo, number: u32) -> Result<Meta> {
-        fetch_meta(repo, number).await
+    async fn fetch_meta(
+        self,
+        repo: &Repo,
+        number: u32,
+        progress: impl FnMut(Meta) + Send + 'static,
+    ) -> Result<Meta> {
+        fetch_meta(repo, number, progress).await
     }
 
     async fn fetch_blob(
@@ -2327,6 +2379,7 @@ mod tests {
     fn threads_past_the_first_page_are_read_by_id_in_order() {
         let mut held = id_page(&["a"], Some("one"));
         let pages = std::sync::Mutex::new(Vec::new());
+        let mut seen = Vec::new();
 
         drain_threads(
             &mut held,
@@ -2347,9 +2400,11 @@ mod tests {
                     .collect();
                 Ok(nodes.into())
             },
+            |connection| seen.push(thread_ids(connection)),
         )
         .unwrap();
 
+        assert_eq!(seen, [vec!["a", "b"], vec!["a", "b", "c"]]);
         assert_eq!(thread_ids(&held), ["a", "b", "c"]);
         assert_eq!(next_cursor(&held), None);
         let mut pages = pages.into_inner().unwrap();
@@ -2365,6 +2420,7 @@ mod tests {
             &mut held,
             |_| panic!("listed ids that were not needed"),
             |_| panic!("fetched threads that were not needed"),
+            |_| panic!("reported a page that was not read"),
         )
         .unwrap();
 
@@ -2379,6 +2435,7 @@ mod tests {
             &mut held,
             |_| Ok(id_page(&["b"], None)),
             |_| bail!("rate limited"),
+            |_| {},
         )
         .unwrap_err();
 

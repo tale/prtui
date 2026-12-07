@@ -97,10 +97,15 @@ pub trait Provider: Copy + Send + 'static {
     ) -> impl Future<Output = Result<Vec<ChangedFile>>> + Send;
 
     /// Fetches complete pull request metadata and review conversations.
+    ///
+    /// A host that reads conversations in pages may pass what it has so far
+    /// to `progress`. Each snapshot holds only whole conversations, and each
+    /// holds every one the last did.
     fn fetch_meta(
         self,
         repo: &Repo,
         number: u32,
+        progress: impl FnMut(Meta) + Send + 'static,
     ) -> impl Future<Output = Result<Meta>> + Send;
 
     /// Fetches a file exactly as it exists at `commit`.
