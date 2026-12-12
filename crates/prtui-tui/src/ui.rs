@@ -18,7 +18,6 @@ use crate::commits;
 use crate::expand::Gap;
 use crate::layout::rows::{self, BodyRow, GUTTER, Row, ThreadState};
 use crate::layout::{Content, Layout, conversation};
-use crate::overview;
 use crate::renderer::{Theme, markdown};
 use crate::summary;
 use crate::text::measure::{clip_text_to_budget, text_width, truncate};
@@ -126,8 +125,7 @@ fn draw_overlay(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
             .take(height)
             .map(|(row, entry)| paint(row, help_line(entry, width, theme)))
             .collect(),
-        Content::Overview(overview::Rows { lines, .. })
-        | Content::Commits(commits::Rows { lines, .. })
+        Content::Commits(commits::Rows { lines, .. })
         | Content::Themes(lines) => lines
             .iter()
             .enumerate()
@@ -1525,7 +1523,6 @@ fn draw_bottom_bar(
     let bar = bar_style(theme);
 
     let pane = match (app.overlay_mode(), app.pane) {
-        (Some(Mode::Overview), _) => " overview",
         (Some(Mode::Help), _) => " keys",
         (Some(Mode::Commits), _) => " commits",
         (Some(Mode::Themes), _) => " themes",
@@ -1540,12 +1537,6 @@ fn draw_bottom_bar(
         || (app.mode == Mode::Normal
             && app.pane == Pane::Files
             && app.file_filter.is_some());
-    let is_on_overview_fold = layout.overlay.as_ref().is_some_and(|overlay| {
-        matches!(
-            &overlay.content,
-            Content::Overview(rows) if rows.fold_at(app.overlay.index).is_some()
-        )
-    });
     let position = if app.mode.is_overlay() && !show_search_position {
         format!("  {}/{}", app.overlay.index + 1, layout.overlay_len())
     } else if let Some(rows) = layout.conversation.as_ref() {
@@ -1716,20 +1707,9 @@ fn draw_bottom_bar(
         {
             &[("n/N", "step"), ("/", "find"), ("esc", "close")]
         }
-        (Mode::Overview, _) if is_on_overview_fold => &[
-            ("j/k", "move"),
-            ("↵", "toggle"),
-            ("gx", "browser"),
-            ("/", "find"),
-            ("esc", "close"),
-        ],
-        (Mode::Overview, _) => &[
-            ("j/k", "move"),
-            ("gx", "browser"),
-            ("/", "find"),
-            ("esc", "close"),
-        ],
-        (Mode::Help, _) => &[("j/k", "move"), ("/", "find"), ("esc", "close")],
+        (Mode::Help | Mode::Overview, _) => {
+            &[("j/k", "move"), ("/", "find"), ("esc", "close")]
+        }
         (Mode::Themes, _) => &[
             ("j/k", "preview"),
             ("/", "find"),
@@ -1784,7 +1764,6 @@ fn draw_bottom_bar(
         (Mode::Normal, Pane::Files) => &[
             ("j/k", "move"),
             ("↵", "open"),
-            ("K", "overview"),
             ("L", "commits"),
             if app.file_filter.is_some() {
                 ("/", "edit filter")

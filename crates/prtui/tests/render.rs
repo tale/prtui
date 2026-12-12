@@ -2626,8 +2626,8 @@ fn the_conversation_tab_reads_in_a_column_beside_the_summary() {
         }
     };
 
-    // The summary arrives the way the overview asks for it.
-    press(&mut app, "K");
+    // Opening the tab asks for the summary its sidebar shows.
+    press(&mut app, "1gt");
     let generation = app
         .take_effects()
         .into_iter()
@@ -2666,8 +2666,6 @@ fn the_conversation_tab_reads_in_a_column_beside_the_summary() {
             },
         })),
     });
-    press(&mut app, "K");
-    press(&mut app, "1gt");
 
     let frame = draw(&app);
     assert!(frame.contains("▌ ▾ @"), "{frame}");

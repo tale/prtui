@@ -267,45 +267,6 @@ fn load() -> App {
     app
 }
 
-fn overview_summary() -> prtui_core::Summary {
-    prtui_core::Summary {
-        review_status: prtui_core::ReviewStatus::NoDecision,
-        required_approvals: None,
-        code_owners: Vec::new(),
-        author: "tale".into(),
-        base_ref: "main".into(),
-        head_ref: "work".into(),
-        additions: 12,
-        deletions: 3,
-        changed_files: 2,
-        updated_on: "2026-09-03".into(),
-        comments: 1,
-        checks: Vec::new(),
-        reviewers: Vec::new(),
-        threads: prtui_core::Threads {
-            unresolved: 1,
-            total: 1,
-            is_truncated: false,
-        },
-    }
-}
-
-fn open_overview(app: &mut App) {
-    press(app, "K");
-    let generation = app
-        .take_effects()
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::FetchSummary { generation } => Some(generation),
-            _ => None,
-        })
-        .expect("opening the overview fetches its summary");
-    app.receive(AppMessage::Summary {
-        generation,
-        outcome: Ok(Box::new(overview_summary())),
-    });
-}
-
 /// Row 0 of any diff is a hunk header, which is deliberately not commentable.
 fn park_on_code(app: &mut App) {
     let row = app.view().files[app.view().selected_file]
@@ -569,81 +530,6 @@ fn errand(app: &mut App) -> Errand {
 }
 
 #[test]
-fn the_overview_reads_the_description_and_the_discussion() {
-    let mut app = load();
-    let (cursor, scroll) = (app.view().cursor, app.view().diff_scroll);
-
-    open_overview(&mut app);
-    assert_eq!(app.view().mode, Mode::Overview);
-    assert_eq!(app.view().overlay.scroll, 0);
-
-    let layout = layout_of(&app);
-    let panel = drawn_lines(&layout);
-    assert!(
-        panel.iter().any(|line| line.contains("Relates #8995")),
-        "the description is missing: {panel:?}"
-    );
-
-    // The fixture's discussion is under the description, so it takes a scroll
-    // to reach.
-    press(&mut app, "G");
-    assert!(app.view().overlay.scroll > 0);
-    let panel = drawn_lines(&layout_of(&app));
-    assert!(
-        panel.iter().any(|line| line.contains("@malept")),
-        "the discussion is missing: {panel:?}"
-    );
-
-    // Reading it must not move the cursor, the way the reference does not.
-    press(&mut app, "K");
-    assert_eq!(app.view().mode, Mode::Normal);
-    assert_eq!(app.view().overlay.scroll, 0);
-    assert_eq!(
-        (app.view().cursor, app.view().diff_scroll),
-        (cursor, scroll)
-    );
-    assert!(!app.should_quit());
-}
-
-/// The panel's lines, as the view would paint them.
-fn drawn_lines(layout: &Layout) -> Vec<String> {
-    use prtui_tui::layout::Content;
-
-    let overlay = layout.overlay.as_ref().expect("a panel is open");
-    match &overlay.content {
-        Content::Keys(_) => panic!("the reference is open, not the overview"),
-        Content::Overview(rows) => {
-            rows.lines.iter().map(ToString::to_string).collect()
-        }
-        Content::Commits(rows) => {
-            rows.lines.iter().map(ToString::to_string).collect()
-        }
-        Content::Themes(lines) => {
-            lines.iter().map(ToString::to_string).collect()
-        }
-    }
-}
-
-#[test]
-fn the_overview_opens_one_collapsed_comment_at_a_time() {
-    let mut app = load();
-    open_overview(&mut app);
-    press(&mut app, "G");
-    let shows = |app: &App, text: &str| {
-        drawn_lines(&layout_of(app))
-            .iter()
-            .any(|line| line.contains(text))
-    };
-    assert!(!shows(&app, "Agreed. Opened"));
-
-    let mut input = InputRouter::default();
-    send(&mut input, &mut app, KeyCode::Enter.into());
-
-    assert!(shows(&app, "Agreed. Opened"));
-    assert!(!shows(&app, "Held off on tests"));
-}
-
-#[test]
 fn yanking_a_line_links_to_the_file_at_head() {
     let mut app = load();
     park_on_code(&mut app);
@@ -824,9 +710,9 @@ fn the_reference_searches_and_steps_its_hits() {
 /// The panel has to scroll to a hit that is past the bottom of it, or the count
 /// in the bar names a line nobody can see.
 #[test]
-fn searching_the_overview_scrolls_the_hit_into_the_panel() {
+fn searching_a_panel_scrolls_the_hit_into_it() {
     let mut app = load();
-    open_overview(&mut app);
+    press(&mut app, "?");
 
     let mut input = InputRouter::default();
     send(
@@ -834,13 +720,13 @@ fn searching_the_overview_scrolls_the_hit_into_the_panel() {
         &mut app,
         KeyEvent::new(KeyCode::Char('/'), Modifiers::NONE),
     );
-    paste(&mut input, &mut app, "malept");
+    paste(&mut input, &mut app, "yank-pull-request");
     send(&mut input, &mut app, KeyCode::Enter.into());
 
     let layout = layout_of(&app);
     let row = app
         .overlay_match_row(&layout)
-        .expect("the discussion matches");
+        .expect("the reference lists it");
     assert!(
         row >= layout.overlay_viewport(),
         "the hit is past the first screen"
@@ -855,7 +741,7 @@ fn searching_the_overview_scrolls_the_hit_into_the_panel() {
 #[test]
 fn cancelling_a_panel_search_restores_the_scroll() {
     let mut app = load();
-    open_overview(&mut app);
+    press(&mut app, "?");
     press(&mut app, "5j");
     let overlay = app.view().overlay;
 
@@ -865,10 +751,10 @@ fn cancelling_a_panel_search_restores_the_scroll() {
         &mut app,
         KeyEvent::new(KeyCode::Char('/'), Modifiers::NONE),
     );
-    paste(&mut input, &mut app, "malept");
+    paste(&mut input, &mut app, "comment");
     send(&mut input, &mut app, KeyCode::Escape.into());
 
-    assert_eq!(app.view().mode, Mode::Overview);
+    assert_eq!(app.view().mode, Mode::Help);
     assert_eq!(app.view().overlay, overlay);
     assert!(app.view().search.is_none());
 }
@@ -1456,7 +1342,6 @@ fn ctrl_c_quits_from_every_mode() {
         Mode::Search,
         Mode::CommandLine,
         Mode::Help,
-        Mode::Overview,
         Mode::Commits,
         Mode::Themes,
         Mode::Submit,
@@ -1476,7 +1361,7 @@ fn ctrl_c_quits_from_every_mode() {
             Mode::Search => press(&mut app, "/"),
             Mode::CommandLine => press(&mut app, ":"),
             Mode::Help => press(&mut app, "?"),
-            Mode::Overview => press(&mut app, "K"),
+            Mode::Overview => unreachable!("the review has no overview panel"),
             Mode::Commits => press(&mut app, "L"),
             Mode::Themes => act(&mut app, &Action::OpenThemes),
             Mode::Submit => press(&mut app, "s"),
@@ -3546,6 +3431,11 @@ fn tabs_cycle_both_ways_and_wrap() {
     shift_tab(&mut app);
     assert_eq!(app.view().tab(), Tab::Files);
     press(&mut app, "gT");
+    assert_eq!(app.view().tab(), Tab::Conversation);
+
+    // `K` opened the summary panel the conversation tab replaced.
+    press(&mut app, "2gt");
+    press(&mut app, "K");
     assert_eq!(app.view().tab(), Tab::Conversation);
 
     // A count names the tab rather than repeating the step, as in Vim.
