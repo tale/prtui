@@ -11,13 +11,16 @@ use crate::app::keymap::Reference;
 use crate::app::mode::Mode;
 use crate::app::review::ReviewEvent;
 use crate::app::search::Query;
-use crate::app::{Card, Focus, OpenFile, Pane, Target, View as AppView};
+use crate::app::{
+    Card, Focus, OpenFile, Pane, SummaryState, Tab, Target, View as AppView,
+};
 use crate::commits;
 use crate::expand::Gap;
 use crate::layout::rows::{self, BodyRow, GUTTER, Row, ThreadState};
-use crate::layout::{Content, Layout};
+use crate::layout::{Content, Layout, conversation};
 use crate::overview;
 use crate::renderer::{Theme, markdown};
+use crate::summary;
 use crate::text::measure::{clip_text_to_budget, text_width, truncate};
 use crate::text::wrap::{self, Fragment};
 use prtui_core::{LineKind, ReviewThread};
@@ -25,7 +28,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
 /// Frames of the wait indicator, shared with the pull request selector.
 pub const SPINNER: [&str; 10] =
@@ -53,6 +56,7 @@ pub fn draw(
     exit_hint: ExitHint,
 ) {
     draw_header(frame, app, layout.header);
+    draw_tabs(frame, app, layout.tabs);
 
     if app.is_loading() {
         draw_loading(frame, app, layout.body);
@@ -60,8 +64,12 @@ pub fn draw(
         return;
     }
 
-    tree::draw(frame, app, layout);
-    draw_diff(frame, app, layout);
+    if app.tab() == Tab::Conversation {
+        draw_conversation(frame, app, layout);
+    } else {
+        tree::draw(frame, app, layout);
+        draw_diff(frame, app, layout);
+    }
 
     draw_bottom_bar(frame, app, layout, exit_hint);
     draw_composer(frame, app, layout);
@@ -253,10 +261,22 @@ fn draw_header(frame: &mut Frame, app: AppView<'_>, area: Rect) {
             // Each part takes what is left after the ones before it, so the row
             // ends on an ellipsis rather than in the middle of a word. The
             // title outranks the branches, which outrank the author.
-            let mut budget = area.width as usize;
+            // One column is held back for the ellipsis of a part that
+            // finds no room left at all.
+            let mut budget = (area.width as usize).saturating_sub(1);
+            let mut is_cut = false;
             let mut take = |text: String, style: Style| {
+                if is_cut {
+                    return Span::raw("");
+                }
+                if budget == 0 {
+                    is_cut = true;
+                    return Span::styled("…", style);
+                }
+
                 let clipped = truncate(&text, budget);
                 budget = budget.saturating_sub(text_width(&clipped));
+                is_cut = clipped != text;
 
                 Span::styled(clipped, style)
             };
@@ -307,6 +327,56 @@ fn draw_header(frame: &mut Frame, app: AppView<'_>, area: Rect) {
             spans
         }
     };
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// The tabs, the open one lit. Counts go first when the row is short.
+fn draw_tabs(frame: &mut Frame, app: AppView<'_>, area: Rect) {
+    let theme = app.theme();
+    let count = |tab: Tab| match tab {
+        Tab::Conversation => {
+            app.discussion.len()
+                + app.reviews().len()
+                + app.pr_threads().count()
+        }
+        Tab::Files => app.files.len(),
+    };
+    let strip = |has_counts: bool| -> Vec<Span<'static>> {
+        Tab::ALL
+            .iter()
+            .map(|&tab| {
+                let text = if has_counts {
+                    format!(" {} {} ", tab.label(), count(tab))
+                } else {
+                    format!(" {} ", tab.label())
+                };
+                let style = if tab == app.tab() {
+                    Style::default()
+                        .bg(theme.accent)
+                        .fg(theme.ink)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.muted)
+                };
+                Span::styled(text, style)
+            })
+            .collect()
+    };
+
+    let with_counts = strip(true);
+    let width: usize = with_counts.iter().map(Span::width).sum();
+    let mut spans = if width <= area.width as usize {
+        with_counts
+    } else {
+        strip(false)
+    };
+
+    let hint = "  ⇧⇥ switch";
+    let used: usize = spans.iter().map(Span::width).sum();
+    if used + text_width(hint) <= area.width as usize {
+        spans.push(Span::styled(hint, Style::default().fg(theme.dim)));
+    }
 
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -488,6 +558,88 @@ fn draw_diff(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
         .collect();
 
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_conversation(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
+    let theme = app.theme();
+    let area = layout.diff;
+
+    if let Some(sidebar) = layout.sidebar {
+        draw_sidebar(frame, app, sidebar);
+    }
+
+    let Some(rows) = layout.conversation.as_ref() else {
+        return;
+    };
+
+    // The card stops a margin short of the edge on both sides.
+    let width = (area.width as usize).saturating_sub(conversation::MARGIN);
+    let cursor = app.conversation_cursor();
+    let lines: Vec<Line<'_>> = rows
+        .window(cursor.scroll, area.height as usize)
+        .iter()
+        .enumerate()
+        .map(|(offset, row)| {
+            let is_focused = cursor.scroll + offset == cursor.index;
+            match row.border {
+                Some(border) => thread_card_line(
+                    conversation::MARGIN,
+                    width,
+                    row.spans.clone(),
+                    Some(border),
+                    theme,
+                    is_focused,
+                ),
+                None if is_focused => Line::from(Span::styled(
+                    " ".repeat(width),
+                    Style::default().bg(theme.cursor),
+                )),
+                None => Line::default(),
+            }
+        })
+        .collect();
+
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_sidebar(frame: &mut Frame, app: AppView<'_>, area: Rect) {
+    let theme = app.theme();
+
+    // The tab row already names the page, so a rule is all that sets the
+    // sidebar apart from the conversation.
+    let rule = Rect {
+        y: area.y + 1,
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    frame.render_widget(
+        Block::default()
+            .borders(Borders::LEFT)
+            .border_style(Style::default().fg(theme.dim)),
+        rule,
+    );
+    let inner = Rect {
+        x: rule.x + 2,
+        width: rule.width.saturating_sub(2),
+        ..rule
+    };
+    let dim = |text: &str| {
+        vec![Line::styled(
+            text.to_owned(),
+            Style::default().fg(theme.dim),
+        )]
+    };
+    let lines = match app.summary {
+        SummaryState::Ready(summary) => {
+            summary::sidebar(summary, inner.width as usize, theme)
+        }
+        SummaryState::Loading => dim("loading…"),
+        SummaryState::Failed(error) => dim(error),
+        SummaryState::Absent => Vec::new(),
+    };
+
+    frame
+        .render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 /// The band standing in for a run of the file the patch left out.
@@ -1377,6 +1529,7 @@ fn draw_bottom_bar(
         (Some(Mode::Help), _) => " keys",
         (Some(Mode::Commits), _) => " commits",
         (Some(Mode::Themes), _) => " themes",
+        _ if app.tab() == Tab::Conversation => " conversation",
         (_, Pane::Files) => " files",
         (_, Pane::Diff) => " diff",
     };
@@ -1395,6 +1548,12 @@ fn draw_bottom_bar(
     });
     let position = if app.mode.is_overlay() && !show_search_position {
         format!("  {}/{}", app.overlay.index + 1, layout.overlay_len())
+    } else if let Some(rows) = layout.conversation.as_ref() {
+        format!(
+            "  entry {}/{}",
+            rows.entry_position(app.conversation_cursor().index),
+            rows.entries().len()
+        )
     } else {
         match (
             show_search_position,
@@ -1531,6 +1690,13 @@ fn draw_bottom_bar(
         (Mode::Visual, _) if app.local_root().is_some() => {
             &[("j/k", "extend"), ("esc", "cancel")]
         }
+        (Mode::Normal, _) if app.tab() == Tab::Conversation => &[
+            ("j/k", "move"),
+            ("}", "next entry"),
+            ("↵", "fold"),
+            ("⇧⇥", "tab"),
+            ("q", exit_label),
+        ],
         (Mode::Normal, _) if app.local_root().is_some() => &[
             ("j/k", "move"),
             ("h/l", "pane"),

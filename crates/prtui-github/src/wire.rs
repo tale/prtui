@@ -173,6 +173,8 @@ struct WirePullRequest {
     head_ref_name: String,
     head_ref_oid: String,
     body: String,
+    #[serde(default)]
+    created_at: String,
     files: Nodes<WireChangedFile>,
     pending_review: Nodes<WireReview>,
     review_threads: Nodes<WireThread>,
@@ -392,6 +394,7 @@ fn into_meta(response: Response) -> Result<Meta> {
             head_ref: pr.head_ref_name,
             head_oid: pr.head_ref_oid.into(),
             body: pr.body,
+            created_at: pr.created_at,
         },
         threads: pr
             .review_threads

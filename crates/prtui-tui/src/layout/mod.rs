@@ -1,3 +1,4 @@
+pub mod conversation;
 pub mod rows;
 pub mod tree;
 
@@ -5,7 +6,7 @@ use crate::app::View as AppView;
 use crate::app::keymap::Reference;
 use crate::app::mode::Mode;
 use crate::app::search::Query;
-use crate::app::{CommitsState, SummaryState};
+use crate::app::{CommitsState, SummaryState, Tab};
 use crate::commits;
 use crate::expand::Gap;
 use crate::overview;
@@ -16,16 +17,26 @@ use ratatui::layout::{Constraint, Direction, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use rows::{Rows, View as RowView};
+use std::sync::Arc;
 use tree::Tree;
 
 /// Narrowest the diff is allowed to get before the tree stops taking room.
 const MIN_DIFF_WIDTH: u16 = 20;
+
+/// Past this the conversation's lines get too long to read comfortably.
+const MAX_CONVERSATION_WIDTH: u16 = 100;
+/// The conversation keeps at least this much before the sidebar gives way.
+const MIN_CONVERSATION_WIDTH: u16 = 60;
+const SIDEBAR_WIDTH: u16 = 32;
+const SIDEBAR_GAP: u16 = 2;
 
 /// This represents the app's layout as a function of its state. It computes
 /// details which are passed to the renderer, cleanly bridging the app state and
 /// the UI without ugly concern mixing.
 pub struct Layout {
     pub header: Rect,
+    /// No height until there is a pull request to have tabs.
+    pub tabs: Rect,
     pub body: Rect,
     pub status: Rect,
     /// The tree's outer area, border included. Absent while the tree is hidden.
@@ -37,6 +48,8 @@ pub struct Layout {
     /// The diff's outer area, including the rule its title sits on.
     pub diff_pane: Rect,
     pub diff: Rect,
+    /// The summary beside the conversation, when there is room for it.
+    pub sidebar: Option<Rect>,
     /// The comment composer, docked below the diff while one is open.
     pub composer: Option<Rect>,
     /// The submit form, docked in the same place.
@@ -46,6 +59,8 @@ pub struct Layout {
     /// has to stay visible.
     pub overlay: Option<Overlay>,
     pub rows: Rows,
+    /// The conversation tab, while it is the one open.
+    pub conversation: Option<Arc<conversation::Rows>>,
     pub files: Tree,
     /// The runs of the open file its patch left out, which the hunk headers
     /// standing for them are drawn from.
@@ -59,24 +74,33 @@ impl Layout {
             Direction::Vertical,
             [
                 Constraint::Length(1),
+                Constraint::Length(u16::from(app.pr.is_some())),
                 Constraint::Min(1),
                 Constraint::Length(1),
             ],
         );
-        let (header, body, status) = (panes[0], panes[1], panes[2]);
+        let (header, tabs, body, status) =
+            (panes[0], panes[1], panes[2], panes[3]);
 
-        let (files_pane, diff_pane) = if app.is_files_visible {
-            let columns = split(
-                body,
-                Direction::Horizontal,
-                [
-                    Constraint::Length(files_width(body.width)),
-                    Constraint::Min(MIN_DIFF_WIDTH),
-                ],
-            );
-            (Some(columns[0]), columns[1])
+        let is_conversation = app.tab() == Tab::Conversation;
+        let (files_pane, diff_pane) =
+            if app.is_files_visible && !is_conversation {
+                let columns = split(
+                    body,
+                    Direction::Horizontal,
+                    [
+                        Constraint::Length(files_width(body.width)),
+                        Constraint::Min(MIN_DIFF_WIDTH),
+                    ],
+                );
+                (Some(columns[0]), columns[1])
+            } else {
+                (None, body)
+            };
+        let (diff_pane, sidebar) = if is_conversation {
+            conversation_panes(body)
         } else {
-            (None, body)
+            (diff_pane, None)
         };
 
         // Both panes carry their title on a top border, so a row of each goes
@@ -100,6 +124,7 @@ impl Layout {
 
         Self {
             header,
+            tabs,
             body,
             status,
             files_pane,
@@ -107,10 +132,13 @@ impl Layout {
             files_prompt,
             diff_pane,
             diff,
+            sidebar,
             composer,
             submit,
             overlay: build_overlay(app, body),
             rows: build_rows(app, diff, &gaps),
+            conversation: is_conversation
+                .then(|| build_conversation(app, diff)),
             gaps,
             files: build_tree(
                 app,
@@ -121,6 +149,18 @@ impl Layout {
 
     pub const fn diff_viewport(&self) -> usize {
         self.diff.height as usize
+    }
+
+    pub fn conversation_len(&self) -> usize {
+        self.conversation.as_ref().map_or(0, |rows| rows.len())
+    }
+
+    /// The conversation as the next frame will draw it, after a fold.
+    pub fn rebuild_conversation(
+        &self,
+        app: AppView<'_>,
+    ) -> Arc<conversation::Rows> {
+        build_conversation(app, self.diff)
     }
 
     /// The row list the next frame will draw, for a keystroke that has moved
@@ -452,6 +492,49 @@ fn build_tree(app: AppView<'_>, height: usize) -> Tree {
     tree.focus(cursor.unwrap_or(0), height);
 
     tree
+}
+
+/// The conversation in a column of readable width, with the sidebar to its
+/// right, the pair centred in whatever the body leaves over.
+fn conversation_panes(body: Rect) -> (Rect, Option<Rect>) {
+    let has_sidebar =
+        body.width >= MIN_CONVERSATION_WIDTH + SIDEBAR_GAP + SIDEBAR_WIDTH;
+    let sidebar_width = if has_sidebar {
+        SIDEBAR_GAP + SIDEBAR_WIDTH
+    } else {
+        0
+    };
+    let column = (body.width - sidebar_width).min(MAX_CONVERSATION_WIDTH);
+    let left = body.x + (body.width - column - sidebar_width) / 2;
+
+    let pane = Rect {
+        x: left,
+        width: column,
+        ..body
+    };
+    let sidebar = has_sidebar.then(|| Rect {
+        x: left + column + SIDEBAR_GAP,
+        width: SIDEBAR_WIDTH,
+        ..body
+    });
+    (pane, sidebar)
+}
+
+fn build_conversation(app: AppView<'_>, area: Rect) -> Arc<conversation::Rows> {
+    let Some(pr) = app.pr else {
+        return Arc::default();
+    };
+
+    app.conversation_cache().get_or_build(&conversation::View {
+        pr,
+        discussion: app.discussion,
+        reviews: app.reviews(),
+        threads: app.pr_threads().collect(),
+        closed: app.conversation_closed(),
+        folds: app.focus().folds,
+        width: area.width as usize,
+        theme: app.theme(),
+    })
 }
 
 fn build_rows(app: AppView<'_>, diff: Rect, gaps: &[Gap]) -> Rows {

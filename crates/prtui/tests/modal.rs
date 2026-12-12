@@ -9,7 +9,7 @@ use prtui_tui::app::link::{Errand, Link};
 use prtui_tui::app::mode::Mode;
 use prtui_tui::app::review::{Failure, Request, ReviewEvent, Sent};
 use prtui_tui::app::search::Match;
-use prtui_tui::app::{App, Card, Pane};
+use prtui_tui::app::{App, Card, Pane, Tab};
 use prtui_tui::layout::Layout;
 use prtui_tui::renderer::{Schemes, Theme};
 use ratatui::layout::Rect;
@@ -3436,4 +3436,224 @@ fn a_superseded_pick_is_dropped_when_it_lands() {
         outcome: Ok(vec![one_file("src/second.rs")]),
     });
     assert_eq!(&*app.view().files[0].path, "src/second.rs");
+}
+
+fn page(app: &App) -> std::sync::Arc<prtui_tui::layout::conversation::Rows> {
+    layout_of(app)
+        .conversation
+        .expect("the conversation page is open")
+}
+
+fn rows_of(
+    page: &prtui_tui::layout::conversation::Rows,
+    entry: &prtui_tui::layout::conversation::Entry,
+) -> usize {
+    (0..page.len())
+        .filter(|&row| page.entry_at(row) == Some(entry))
+        .count()
+}
+
+#[test]
+fn the_conversation_tab_pins_the_description_above_the_newest_entry() {
+    use prtui_tui::layout::conversation::Entry;
+
+    let mut app = load();
+    press(&mut app, "1gt");
+
+    let page = page(&app);
+    let view = app.view();
+    let entries = page.entries();
+    assert_eq!(
+        entries.first(),
+        Some(&Entry::Description(view.pr.unwrap().id.clone()))
+    );
+
+    let at = |entry: &Entry| -> String {
+        let id = entry.id();
+        match entry {
+            Entry::Comment(_) => view
+                .discussion
+                .iter()
+                .find(|comment| comment.id == *id)
+                .map(|comment| comment.created_at.clone()),
+            Entry::Review(_) => view
+                .reviews()
+                .iter()
+                .find(|review| review.id == *id)
+                .map(|review| review.submitted_at.clone()),
+            Entry::Thread(_) => view
+                .pr_threads()
+                .find(|thread| thread.id == *id)
+                .map(|thread| thread.comments[0].created_at.clone()),
+            Entry::Description(_) => None,
+        }
+        .unwrap_or_else(|| panic!("{entry:?} is not in the pull request"))
+    };
+    let dates: Vec<String> = entries[1..].iter().map(at).collect();
+
+    let total = view.discussion.len()
+        + view.reviews().len()
+        + view.pr_threads().count();
+    assert_eq!(dates.len(), total, "{entries:?}");
+    assert!(dates.is_sorted_by(|a, b| a >= b), "{dates:?}");
+}
+
+#[test]
+fn the_conversation_tab_walks_every_row_and_leaves_the_files_tab_as_it_was() {
+    let mut app = load();
+    press(&mut app, "jjj");
+    let (cursor, scroll) = (app.view().cursor, app.view().diff_scroll);
+
+    press(&mut app, "1gt");
+    assert_eq!(app.view().tab(), Tab::Conversation);
+
+    let len = page(&app).len();
+    for row in 1..len {
+        press(&mut app, "j");
+        assert_eq!(app.view().conversation_cursor().index, row);
+    }
+    press(&mut app, "j");
+    assert_eq!(app.view().conversation_cursor().index, len - 1);
+
+    send(
+        &mut InputRouter::default(),
+        &mut app,
+        KeyCode::Escape.into(),
+    );
+    assert_eq!(app.view().tab(), Tab::Conversation);
+
+    press(&mut app, "2gt");
+    assert_eq!(app.view().tab(), Tab::Files);
+    assert_eq!(
+        (app.view().cursor, app.view().diff_scroll),
+        (cursor, scroll)
+    );
+}
+
+#[test]
+fn tabs_cycle_both_ways_and_wrap() {
+    let mut app = load();
+    let shift_tab = |app: &mut App| {
+        send(&mut InputRouter::default(), app, KeyCode::BackTab.into());
+    };
+    assert_eq!(app.view().tab(), Tab::Files);
+
+    shift_tab(&mut app);
+    assert_eq!(app.view().tab(), Tab::Conversation);
+    shift_tab(&mut app);
+    assert_eq!(app.view().tab(), Tab::Files);
+    press(&mut app, "gT");
+    assert_eq!(app.view().tab(), Tab::Conversation);
+
+    // A count names the tab rather than repeating the step, as in Vim.
+    press(&mut app, "2gt");
+    assert_eq!(app.view().tab(), Tab::Files);
+    press(&mut app, "1gt");
+    assert_eq!(app.view().tab(), Tab::Conversation);
+}
+
+#[test]
+fn entries_fold_to_their_header_and_settled_threads_start_folded() {
+    use prtui_tui::layout::conversation::Entry;
+
+    let mut app = load();
+    press(&mut app, "1gt");
+
+    press(&mut app, "}");
+    let header = app.view().conversation_cursor().index;
+    let entry = page(&app).entry_at(header).cloned().unwrap();
+    assert_eq!(page(&app).entries()[1], entry);
+    let open = rows_of(&page(&app), &entry);
+    assert!(open > 1, "{entry:?} starts folded");
+
+    send(&mut InputRouter::default(), &mut app, KeyCode::Enter.into());
+    assert_eq!(rows_of(&page(&app), &entry), 1);
+    assert_eq!(app.view().conversation_cursor().index, header);
+
+    press(&mut app, "za");
+    assert_eq!(rows_of(&page(&app), &entry), open);
+
+    // A resolved thread folds the way it does in the diff, and opening it on
+    // the page opens it there too.
+    let resolved = app
+        .view()
+        .pr_threads()
+        .find(|thread| thread.is_resolved)
+        .unwrap()
+        .id
+        .clone();
+    let thread = Entry::Thread(resolved.clone());
+    assert_eq!(rows_of(&page(&app), &thread), 1);
+
+    let row = (0..page(&app).len())
+        .find(|&row| page(&app).entry_at(row) == Some(&thread))
+        .unwrap();
+    press(&mut app, "gg");
+    for _ in 0..row {
+        press(&mut app, "j");
+    }
+    press(&mut app, "zo");
+    assert!(rows_of(&page(&app), &thread) > 1);
+    assert!(app.view().is_card_open(&Card::Thread(resolved)));
+}
+
+#[test]
+fn enter_on_a_details_summary_opens_it_on_the_conversation_tab() {
+    use prtui_tui::layout::conversation::Entry;
+
+    let mut app = load();
+    let mut meta = parse_meta(include_bytes!("fixtures/meta.json")).unwrap();
+    meta.pr.body =
+        "<details>\n<summary>Prompt</summary>\n\nhidden\n\n</details>".into();
+    let description = Entry::Description(meta.pr.id.clone());
+    app.set_meta(meta);
+    press(&mut app, "1gt");
+
+    let closed = rows_of(&page(&app), &description);
+    press(&mut app, "j");
+    send(&mut InputRouter::default(), &mut app, KeyCode::Enter.into());
+    assert_eq!(rows_of(&page(&app), &description), closed + 1);
+
+    send(&mut InputRouter::default(), &mut app, KeyCode::Enter.into());
+    assert_eq!(rows_of(&page(&app), &description), closed);
+}
+
+#[test]
+fn the_conversation_tab_shows_what_a_refetch_brings() {
+    let mut app = load();
+    press(&mut app, "1gt");
+    let shows = |app: &App, text: &str| {
+        let page = page(app);
+        (0..page.len()).any(|row| {
+            page.get(row).is_some_and(|row| {
+                row.spans.iter().any(|span| span.content.contains(text))
+            })
+        })
+    };
+    assert!(!shows(&app, "Edited after the fact"));
+
+    let mut meta = parse_meta(include_bytes!("fixtures/meta.json")).unwrap();
+    meta.discussion[0].body = "Edited after the fact".into();
+    app.set_meta(meta);
+
+    assert!(shows(&app, "Edited after the fact"));
+}
+
+#[test]
+fn the_conversation_tab_fetches_the_summary_its_sidebar_shows_once() {
+    let mut app = load();
+    app.take_effects();
+    let fetches = |app: &mut App| {
+        app.take_effects()
+            .into_iter()
+            .filter(|effect| matches!(effect, Effect::FetchSummary { .. }))
+            .count()
+    };
+
+    press(&mut app, "1gt");
+    assert_eq!(fetches(&mut app), 1);
+
+    press(&mut app, "2gt");
+    press(&mut app, "1gt");
+    assert_eq!(fetches(&mut app), 0, "the first fetch is still on its way");
 }
