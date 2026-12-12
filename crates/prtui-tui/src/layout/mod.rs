@@ -6,10 +6,9 @@ use crate::app::View as AppView;
 use crate::app::keymap::Reference;
 use crate::app::mode::Mode;
 use crate::app::search::Query;
-use crate::app::{CommitsState, SummaryState, Tab};
+use crate::app::{CommitsState, Tab};
 use crate::commits;
 use crate::expand::Gap;
-use crate::overview;
 use crate::renderer::{Theme, choices};
 use crate::text::measure::truncate;
 use crate::ui::SPINNER;
@@ -217,7 +216,6 @@ pub struct Overlay {
 /// which is settled here.
 pub enum Content {
     Keys(Vec<Reference>),
-    Overview(overview::Rows),
     Commits(commits::Rows),
     Themes(Vec<Line<'static>>),
 }
@@ -226,7 +224,6 @@ impl Content {
     const fn len(&self) -> usize {
         match self {
             Self::Keys(lines) => lines.len(),
-            Self::Overview(rows) => rows.len(),
             Self::Commits(rows) => rows.len(),
             Self::Themes(lines) => lines.len(),
         }
@@ -246,9 +243,6 @@ impl Content {
                         summary,
                     } => format!("{keys} {name} {summary}"),
                 })
-            }
-            Self::Overview(rows) => {
-                rows.lines.get(index).map(ToString::to_string)
             }
             Self::Commits(rows) => {
                 rows.lines.get(index).map(ToString::to_string)
@@ -336,10 +330,7 @@ fn build_overlay(app: AppView<'_>, body: Rect) -> Option<Overlay> {
             " themes ",
             Content::Themes(theme_rows(app.theme(), inner.width)),
         ),
-        _ => (
-            " overview ",
-            Content::Overview(build_overview(app, inner.width)),
-        ),
+        _ => return None,
     };
 
     Some(Overlay {
@@ -348,40 +339,6 @@ fn build_overlay(app: AppView<'_>, body: Rect) -> Option<Overlay> {
         title,
         content,
     })
-}
-
-fn build_overview(app: AppView<'_>, width: u16) -> overview::Rows {
-    match app.summary {
-        SummaryState::Ready(summary) => overview::build(
-            summary,
-            app.pr.map_or("", |pr| pr.body.as_str()),
-            app.discussion,
-            app.reviews(),
-            app.overview_folds,
-            width as usize,
-            app.theme(),
-        ),
-        SummaryState::Failed(error) => overview::Rows {
-            lines: vec![Line::styled(
-                format!("error: {error}"),
-                Style::default().fg(app.theme().danger),
-            )],
-            folds: vec![None],
-        },
-        SummaryState::Absent | SummaryState::Loading => overview::Rows {
-            lines: vec![Line::from(vec![
-                Span::styled(
-                    SPINNER[app.loading_frame % SPINNER.len()],
-                    Style::default().fg(app.theme().accent),
-                ),
-                Span::styled(
-                    "  loading overview",
-                    Style::default().fg(app.theme().dim),
-                ),
-            ])],
-            folds: vec![None],
-        },
-    }
 }
 
 fn build_commits(app: AppView<'_>, width: u16) -> commits::Rows {

@@ -25,8 +25,7 @@ pub use view::View;
 use crate::commits::Pick;
 use crate::expand::{self, Gap, Place, Reveal};
 use crate::layout::rows::ThreadState;
-use crate::layout::{self, Content, Layout};
-use crate::overview::{self, FoldState};
+use crate::layout::{self, Layout};
 use crate::renderer::{Scheme, Schemes, Segment, Theme};
 use crate::vim::Cursor;
 use action::Action;
@@ -416,7 +415,6 @@ struct NavigationState {
     is_files_visible: bool,
     overlay: Cursor,
     overlay_match: Option<usize>,
-    overview_folds: FoldState,
     tab: Tab,
     conversation: Cursor,
     /// Conversation entries folded by hand. Threads fold through `folds`.
@@ -444,7 +442,6 @@ impl Default for NavigationState {
             is_files_visible: true,
             overlay: Cursor::default(),
             overlay_match: None,
-            overview_folds: FoldState::default(),
             tab: Tab::Files,
             conversation: Cursor::default(),
             conversation_closed: HashSet::new(),
@@ -1475,10 +1472,7 @@ impl App {
                 }
             }
             Action::Activate | Action::Expand(_)
-                if self.navigation.mode.is_overlay() =>
-            {
-                self.toggle_overview_fold(layout);
-            }
+                if self.navigation.mode.is_overlay() => {}
             Action::Activate => self.activate(layout),
             Action::ToggleFold => self.toggle_fold(layout),
             Action::OpenFold => self.fold_focused(true, layout),
@@ -1552,12 +1546,9 @@ impl App {
                 self.navigation.mode = Mode::Help;
                 self.navigation.overlay = Cursor::default();
             }
-            Action::OpenOverview => {
-                self.navigation.mode = Mode::Overview;
-                self.navigation.overlay = Cursor::default();
-                self.navigation.overview_folds = FoldState::default();
-                self.request_summary();
-            }
+            // The dashboard's summary panel, which the conversation tab
+            // took over here.
+            Action::OpenOverview => self.open_tab(Tab::Conversation),
             Action::CloseOverlay => {
                 self.navigation.mode = Mode::Normal;
                 self.navigation.overlay = Cursor::default();
@@ -1587,48 +1578,6 @@ impl App {
         self.runtime
             .effects
             .push(Effect::FetchSummary { generation });
-    }
-
-    fn toggle_overview_fold(&mut self, layout: &Layout) {
-        if self.navigation.mode != Mode::Overview {
-            return;
-        }
-
-        let Some(Content::Overview(rows)) =
-            layout.overlay.as_ref().map(|overlay| &overlay.content)
-        else {
-            return;
-        };
-        let Some(fold) = rows.fold_at(self.navigation.overlay.index).cloned()
-        else {
-            return;
-        };
-
-        self.navigation.overview_folds.toggle(&fold);
-
-        let SummaryState::Ready(summary) = &self.review.summary else {
-            return;
-        };
-        let width = layout
-            .overlay
-            .as_ref()
-            .map_or(0, |overlay| overlay.inner.width as usize);
-        let body = self.review.pr.as_ref().map_or("", |pr| pr.body.as_str());
-        let len = overview::build(
-            summary,
-            body,
-            &self.review.discussion,
-            &self.review.reviews,
-            &self.navigation.overview_folds,
-            width,
-            self.theme,
-        )
-        .len();
-        self.navigation.overlay.jump(
-            self.navigation.overlay.index,
-            len,
-            layout.overlay_viewport(),
-        );
     }
 
     /// Borrows the immutable state consumed by layout and rendering.

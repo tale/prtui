@@ -11,7 +11,6 @@ use crate::commits::Pick;
 use crate::expand::Gap;
 use crate::layout::Layout;
 use crate::layout::conversation;
-use crate::overview::FoldState;
 use crate::renderer::Theme;
 use crate::vim::Cursor;
 use prtui_core::{ChangedFile, Comment, PullRequest, Review, ReviewThread};
@@ -49,7 +48,6 @@ pub struct View<'a> {
     pub in_flight: usize,
     pub overlay: Cursor,
     pub(crate) summary: &'a SummaryState,
-    pub(crate) overview_folds: &'a FoldState,
 }
 
 impl<'a> View<'a> {
@@ -80,7 +78,6 @@ impl<'a> View<'a> {
             in_flight: app.runtime.in_flight,
             overlay: app.navigation.overlay,
             summary: &app.review.summary,
-            overview_folds: &app.navigation.overview_folds,
         }
     }
 
