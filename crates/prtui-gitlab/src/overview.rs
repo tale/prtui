@@ -250,6 +250,9 @@ query($path: ID!, $id: CiPipelineID!, $first: Int!, $after: String) {{
 
     Ok(PullRequestOverview {
         summary: Summary {
+            review_status: prtui_core::ReviewStatus::NoDecision,
+            required_approvals: None,
+            code_owners: Vec::new(),
             author: mr
                 .author
                 .as_ref()

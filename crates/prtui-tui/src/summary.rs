@@ -7,8 +7,9 @@
 //! tally is what a reader wants first.
 
 use crate::renderer::Theme;
-use crate::text::measure::truncate;
-use prtui_core::{Check, CheckState, Reviewer, Summary, Threads, Verdict};
+use prtui_core::{
+    Check, CheckState, ReviewStatus, Reviewer, Summary, Threads, Verdict,
+};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -109,31 +110,37 @@ pub fn sidebar(
                 .add_modifier(Modifier::BOLD),
         )
     };
-    let named = |glyph: &str, name: String, color: Color| {
-        Line::from(vec![
-            Span::styled(format!("{glyph} "), Style::default().fg(color)),
-            Span::styled(
-                truncate(&name, width.saturating_sub(2)),
-                Style::default().fg(theme.code),
-            ),
-        ])
-    };
+    let code = Style::default().fg(theme.code);
 
     let mut lines = vec![heading("Reviewers")];
+    lines.extend(review_standing(summary, theme));
     if summary.reviewers.is_empty() {
-        lines.push(Line::from(dim("nobody has looked yet", theme)));
+        lines.push(Line::from(dim("no reviews requested", theme)));
     }
     for reviewer in &summary.reviewers {
-        let name = if reviewer.is_team {
-            format!("@{} (team)", reviewer.name)
-        } else {
-            format!("@{}", reviewer.name)
-        };
-        lines.push(named(
-            verdict_glyph(reviewer.verdict),
-            name,
-            verdict_color(reviewer.verdict, theme),
+        let glyph = Span::styled(
+            format!("{} ", verdict_glyph(reviewer.verdict)),
+            Style::default().fg(verdict_color(reviewer.verdict, theme)),
+        );
+        lines.extend(wrapped(
+            glyph,
+            &format!("@{}", reviewer.name),
+            code,
+            width,
         ));
+    }
+
+    if !summary.code_owners.is_empty() {
+        lines.extend([Line::default(), heading("Code owners")]);
+    }
+    for owner in &summary.code_owners {
+        // An email address names nobody GitHub can mention.
+        let name = if owner.contains('@') {
+            owner.clone()
+        } else {
+            format!("@{owner}")
+        };
+        lines.extend(wrapped(Span::raw(""), &name, code, width));
     }
 
     lines.extend([Line::default(), heading("Checks")]);
@@ -168,11 +175,11 @@ pub fn sidebar(
     for check in summary.checks.iter().filter(|check| {
         matches!(check.state, CheckState::Failed | CheckState::Running)
     }) {
-        lines.push(named(
-            check_glyph(check.state),
-            check.name.clone(),
-            check_color(check.state, theme),
-        ));
+        let glyph = Span::styled(
+            format!("{} ", check_glyph(check.state)),
+            Style::default().fg(check_color(check.state, theme)),
+        );
+        lines.extend(wrapped(glyph, &check.name, code, width));
     }
 
     lines.extend([
@@ -184,26 +191,93 @@ pub fn sidebar(
         Line::from(changes(summary, theme)),
         Line::default(),
         heading("Branches"),
-        Line::styled(
-            truncate(&summary.head_ref, width),
-            Style::default().fg(theme.code),
-        ),
-        Line::styled(
-            truncate(&format!("→ {}", summary.base_ref), width),
-            Style::default().fg(theme.muted),
-        ),
     ]);
+    lines.extend(wrapped(Span::raw(""), &summary.head_ref, code, width));
+    let arrow = Span::styled("→ ", Style::default().fg(theme.muted));
+    let muted = Style::default().fg(theme.muted);
+    lines.extend(wrapped(arrow, &summary.base_ref, muted, width));
 
     let updated = crate::datetime::format_local(&summary.updated_on);
     if !updated.is_empty() {
         lines.extend([
             Line::default(),
             heading("Updated"),
-            Line::styled(updated, Style::default().fg(theme.muted)),
+            Line::styled(updated, muted),
         ]);
     }
 
     lines
+}
+
+// `text` after `lead`, carried onto as many rows as it takes, each one
+// starting under the text. A row ends after a `/` or `-` when one falls in
+// its second half, so a team name breaks between its words.
+fn wrapped(
+    lead: Span<'static>,
+    text: &str,
+    style: Style,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let indent = lead.width();
+    let budget = width.saturating_sub(indent).max(1);
+    let chars: Vec<char> = text.chars().collect();
+
+    let mut lines = Vec::new();
+    let mut lead = Some(lead);
+    let mut rest = chars.as_slice();
+    while !rest.is_empty() {
+        let end = if rest.len() <= budget {
+            rest.len()
+        } else {
+            rest[..budget]
+                .iter()
+                .rposition(|&c| c == '/' || c == '-')
+                .map(|at| at + 1)
+                .filter(|&end| end > budget / 2)
+                .unwrap_or(budget)
+        };
+
+        let head = lead.take().unwrap_or_else(|| Span::raw(" ".repeat(indent)));
+        let piece: String = rest[..end].iter().collect();
+        lines.push(Line::from(vec![head, Span::styled(piece, style)]));
+        rest = &rest[end..];
+    }
+
+    lines
+}
+
+// How far the review is from what the base branch asks. A draft says nothing:
+// the header already calls it one.
+fn review_standing(summary: &Summary, theme: Theme) -> Option<Line<'static>> {
+    let approvals = summary
+        .reviewers
+        .iter()
+        .filter(|reviewer| reviewer.verdict == Verdict::Approved)
+        .count();
+    let (text, color) =
+        match (&summary.review_status, summary.required_approvals) {
+            (ReviewStatus::Approved, _) => {
+                ("approved".to_owned(), theme.success)
+            }
+            (ReviewStatus::ChangesRequested, _) => {
+                ("changes requested".to_owned(), theme.danger)
+            }
+            (ReviewStatus::ReviewRequired, Some(required)) => (
+                format!("{approvals} of {required} approvals"),
+                theme.warning,
+            ),
+            (ReviewStatus::ReviewRequired, None) => {
+                ("approval required".to_owned(), theme.warning)
+            }
+            (
+                ReviewStatus::Draft
+                | ReviewStatus::Loading
+                | ReviewStatus::NoDecision,
+                _,
+            ) => return None,
+        };
+
+    Some(Line::styled(text, Style::default().fg(color)))
 }
 
 /// A labelled row, under the two-column gutter the fold marker sits in.
@@ -268,7 +342,7 @@ fn check_row(check: &Check, theme: Theme) -> Line<'static> {
 
 fn reviewer_tally(summary: &Summary, theme: Theme) -> Vec<Span<'static>> {
     if summary.reviewers.is_empty() {
-        return vec![dim("nobody has looked yet", theme)];
+        return vec![dim("no reviews requested", theme)];
     }
 
     let mut parts = Vec::with_capacity(7);
@@ -448,6 +522,9 @@ mod tests {
 
     fn summary() -> Summary {
         Summary {
+            review_status: prtui_core::ReviewStatus::NoDecision,
+            required_approvals: None,
+            code_owners: Vec::new(),
             author: "tale".into(),
             base_ref: "main".into(),
             head_ref: "rows".into(),
@@ -505,6 +582,43 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_says_what_the_branch_still_needs_and_from_whom() {
+        let sidebar = |summary: &Summary| -> Vec<String> {
+            sidebar(summary, 24, Theme::dark())
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+
+        let mut needed = summary();
+        needed.review_status = ReviewStatus::ReviewRequired;
+        needed.required_approvals = Some(2);
+        needed.code_owners = vec![
+            "spear-ai/platform-infrastructure-reviewers".into(),
+            "x@y.dev".into(),
+        ];
+        let lines = sidebar(&needed);
+
+        assert_eq!(lines[..2], ["Reviewers", "1 of 2 approvals"]);
+
+        // A long team name carries on under itself rather than being cut.
+        let owners =
+            lines.iter().position(|line| line == "Code owners").unwrap();
+        assert_eq!(
+            lines[owners + 1..owners + 4],
+            ["@spear-ai/platform-", "infrastructure-reviewers", "x@y.dev"]
+        );
+
+        let mut nobody = summary();
+        nobody.review_status = ReviewStatus::Draft;
+        nobody.reviewers.clear();
+        assert_eq!(
+            sidebar(&nobody)[..2],
+            ["Reviewers", "no reviews requested"]
+        );
+    }
+
+    #[test]
     fn the_fold_row_is_where_the_checks_are_written() {
         let summary = summary();
         let lines = text(&summary, false);
@@ -544,7 +658,11 @@ mod tests {
         let lines = text(&summary, true);
 
         assert!(lines.iter().any(|line| line.contains("no checks")));
-        assert!(lines.iter().any(|line| line.contains("nobody has looked")));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("no reviews requested"))
+        );
         assert!(lines.iter().any(|line| line.contains("no threads")));
     }
 

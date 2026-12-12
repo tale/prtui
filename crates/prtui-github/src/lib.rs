@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use ureq::http::Uri;
 
+mod codeowners;
 mod detection;
 mod transport;
 mod url;
@@ -230,9 +231,13 @@ const SUMMARY_QUERY: &str = r"
 query($owner:String!, $repo:String!, $number:Int!, $includeProse:Boolean!) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
-      additions deletions changedFiles updatedAt
+      additions deletions changedFiles updatedAt isDraft reviewDecision
       author { login }
       baseRefName headRefName
+      files(first:100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path }
+      }
       body @include(if:$includeProse)
       comments { totalCount }
       discussion: comments(first:100) @include(if:$includeProse) {
@@ -565,6 +570,8 @@ struct WireSummary {
     deletions: u32,
     changed_files: u32,
     updated_at: String,
+    is_draft: bool,
+    review_decision: Option<ReviewDecision>,
     author: Option<WireLogin>,
     base_ref_name: String,
     head_ref_name: String,
@@ -573,6 +580,18 @@ struct WireSummary {
     latest_reviews: Option<WireNodes<WireLatestReview>>,
     review_threads: WireSummaryThreads,
     commits: WireNodes<WireSummaryCommit>,
+}
+
+#[derive(Deserialize)]
+struct WireBranchRule {
+    #[serde(rename = "type")]
+    kind: String,
+    parameters: Option<WireBranchRuleParameters>,
+}
+
+#[derive(Deserialize)]
+struct WireBranchRuleParameters {
+    required_approving_review_count: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -801,6 +820,9 @@ fn parse_summary(val: &serde_json::Value) -> Result<Summary> {
             pr.review_requests.nodes,
         ),
         threads,
+        review_status: review_status(pr.is_draft, pr.review_decision.as_ref()),
+        required_approvals: None,
+        code_owners: Vec::new(),
     })
 }
 
@@ -1945,8 +1967,9 @@ async fn fetch_summary(repo: &Repo, number: u32) -> Result<Summary> {
         "includeProse": false,
     });
 
+    let repo = repo.clone();
     tokio::task::spawn_blocking(move || {
-        let val = graphql(
+        let mut val = graphql(
             &url,
             token.as_deref(),
             SUMMARY_QUERY,
@@ -1955,10 +1978,114 @@ async fn fetch_summary(repo: &Repo, number: u32) -> Result<Summary> {
             Retry::Transient,
         )?;
 
-        parse_summary(&val)
+        let mut summary = parse_summary(&val)?;
+        let token = token.as_deref();
+        summary.required_approvals =
+            required_approvals(&repo, &summary.base_ref, token)?;
+
+        let Some(file) = read_codeowners(&repo, &summary.base_ref, token)?
+        else {
+            return Ok(summary);
+        };
+        let files = &mut val["data"]["repository"]["pullRequest"]["files"];
+        drain(files, |after| {
+            let variables = serde_json::json!({
+                "owner": variables["owner"],
+                "repo": variables["repo"],
+                "number": variables["number"],
+                "after": after,
+            });
+            let mut answer = graphql(
+                &url,
+                token,
+                MORE_FILES_QUERY,
+                &variables,
+                "fetching the changed files",
+                Retry::Transient,
+            )?;
+
+            Ok(answer["data"]["repository"]["pullRequest"]["files"].take())
+        })?;
+
+        let paths = files["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file["path"].as_str());
+        summary.code_owners = codeowners::owners(&file, paths);
+        Ok(summary)
     })
     .await
     .context("summary fetch panicked")?
+}
+
+// The most approvals any ruleset on the branch asks for. Rulesets are open to
+// anyone who can read the repository, unlike classic branch protection, so
+// a branch guarded only that way reads as unknown.
+fn required_approvals(
+    repo: &Repo,
+    branch: &str,
+    token: Option<&str>,
+) -> Result<Option<u32>> {
+    let url = rest_url(
+        repo,
+        &format!(
+            "/repos/{}/{}/rules/branches/{}",
+            repo.namespace,
+            repo.name,
+            escape_path(branch)
+        ),
+    );
+    let mut response = get(&url, JSON_ACCEPT, token)?;
+    if matches!(response.status().as_u16(), 403 | 404) {
+        return Ok(None);
+    }
+    check(&mut response, "reading the branch rules")?;
+
+    let rules: Vec<WireBranchRule> = response
+        .body_mut()
+        .read_json()
+        .context("unexpected branch rules response")?;
+
+    Ok(rules
+        .into_iter()
+        .filter(|rule| rule.kind == "pull_request")
+        .filter_map(|rule| rule.parameters?.required_approving_review_count)
+        .max()
+        .filter(|&count| count > 0))
+}
+
+fn read_codeowners(
+    repo: &Repo,
+    branch: &str,
+    token: Option<&str>,
+) -> Result<Option<String>> {
+    for location in codeowners::LOCATIONS {
+        let url = rest_url(
+            repo,
+            &format!(
+                "/repos/{}/{}/contents/{location}?ref={}",
+                repo.namespace,
+                repo.name,
+                escape_path(branch)
+            ),
+        );
+        let mut response = get(&url, RAW_ACCEPT, token)?;
+        if response.status().as_u16() == 404 {
+            continue;
+        }
+        check(&mut response, "reading CODEOWNERS")?;
+
+        let file = response
+            .body_mut()
+            .with_config()
+            .limit(BLOB_LIMIT)
+            .read_to_string()
+            .context("failed to read CODEOWNERS")?;
+        return Ok(Some(file));
+    }
+
+    Ok(None)
 }
 
 async fn fetch_overview(
@@ -2550,7 +2677,7 @@ mod tests {
     fn a_summary_counts_the_checks_the_reviewers_and_the_threads() {
         let val: serde_json::Value = serde_json::from_str(
             r#"{"data":{"repository":{"pullRequest":{
-                "additions":838,"deletions":55,"changedFiles":4,
+                "additions":838,"deletions":55,"changedFiles":4,"isDraft":false,"reviewDecision":"REVIEW_REQUIRED",
                 "updatedAt":"2026-08-28T20:04:55Z",
                 "author":{"login":"tale"},
                 "baseRefName":"main","headRefName":"rows",
@@ -2593,6 +2720,7 @@ mod tests {
 
         let summary = parse_summary(&val).unwrap();
 
+        assert_eq!(summary.review_status, ReviewStatus::ReviewRequired);
         assert_eq!(summary.author, "tale");
         assert_eq!(summary.updated_on, "2026-08-28T20:04:55Z");
 
@@ -2642,7 +2770,7 @@ mod tests {
     fn a_summary_survives_an_empty_rollup() {
         let val: serde_json::Value = serde_json::from_str(
             r#"{"data":{"repository":{"pullRequest":{
-                "additions":1,"deletions":0,"changedFiles":1,
+                "additions":1,"deletions":0,"changedFiles":1,"isDraft":false,"reviewDecision":null,
                 "updatedAt":"2026-08-28T20:04:55Z",
                 "author":null,
                 "baseRefName":"main","headRefName":"rows",
@@ -2668,7 +2796,7 @@ mod tests {
             "data": { "repository": { "pullRequest": {
                 "additions": 1,
                 "deletions": 0,
-                "changedFiles": 1,
+                "changedFiles": 1, "isDraft": false, "reviewDecision": null,
                 "updatedAt": "2026-09-03T20:04:55Z",
                 "author": { "login": "tale" },
                 "baseRefName": "main",
@@ -2717,7 +2845,7 @@ mod tests {
             .join(",");
         let val: serde_json::Value = serde_json::from_str(&format!(
             r#"{{"data":{{"repository":{{"pullRequest":{{
-                "additions":1,"deletions":0,"changedFiles":1,
+                "additions":1,"deletions":0,"changedFiles":1,"isDraft":false,"reviewDecision":null,
                 "updatedAt":"2026-08-28T20:04:55Z",
                 "author":{{"login":"tale"}},
                 "baseRefName":"main","headRefName":"rows",
