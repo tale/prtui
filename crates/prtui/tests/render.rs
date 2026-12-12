@@ -2639,6 +2639,9 @@ fn the_conversation_tab_reads_in_a_column_beside_the_summary() {
     app.receive(AppMessage::Summary {
         generation,
         outcome: Ok(Box::new(Summary {
+            review_status: prtui_core::ReviewStatus::NoDecision,
+            required_approvals: None,
+            code_owners: Vec::new(),
             author: "andyfeller".into(),
             base_ref: "trunk".into(),
             head_ref: "andyfeller/flag-level-disableauth".into(),

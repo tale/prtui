@@ -484,7 +484,7 @@ impl PullRequestList {
 }
 
 /// Provider-normalized review state for a pull request row.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewStatus {
     /// Review details have not loaded yet.
     Loading,
@@ -538,6 +538,13 @@ pub struct Summary {
     pub reviewers: Vec<Reviewer>,
     /// Review conversation counts.
     pub threads: Threads,
+    /// Where the review stands against the base branch's rules.
+    pub review_status: ReviewStatus,
+    /// Approvals the base branch requires, when the provider shows them.
+    pub required_approvals: Option<u32>,
+    /// Whom the repository names as owners of the changed files, whether or
+    /// not they have been asked: `user`, `org/team` or an email address.
+    pub code_owners: Vec<String>,
 }
 
 /// One continuous-integration check.

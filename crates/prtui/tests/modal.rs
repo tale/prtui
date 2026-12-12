@@ -269,6 +269,9 @@ fn load() -> App {
 
 fn overview_summary() -> prtui_core::Summary {
     prtui_core::Summary {
+        review_status: prtui_core::ReviewStatus::NoDecision,
+        required_approvals: None,
+        code_owners: Vec::new(),
         author: "tale".into(),
         base_ref: "main".into(),
         head_ref: "work".into(),

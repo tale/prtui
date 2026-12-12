@@ -2127,6 +2127,9 @@ mod tests {
 
     fn summary() -> model::Summary {
         model::Summary {
+            review_status: model::ReviewStatus::NoDecision,
+            required_approvals: None,
+            code_owners: Vec::new(),
             author: "tale".into(),
             base_ref: "main".into(),
             head_ref: "rows".into(),
