@@ -7,6 +7,7 @@
 //! tally is what a reader wants first.
 
 use crate::renderer::Theme;
+use crate::text::measure::truncate;
 use prtui_core::{Check, CheckState, Reviewer, Summary, Threads, Verdict};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -89,6 +90,118 @@ pub fn build(
             theme,
         ),
     ]);
+
+    lines
+}
+
+/// The same facts stacked for a narrow column beside the conversation. Only
+/// the checks that still need attention are named: the tally covers the rest.
+pub fn sidebar(
+    summary: &Summary,
+    width: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let heading = |text: &'static str| {
+        Line::styled(
+            text,
+            Style::default()
+                .fg(theme.muted)
+                .add_modifier(Modifier::BOLD),
+        )
+    };
+    let named = |glyph: &str, name: String, color: Color| {
+        Line::from(vec![
+            Span::styled(format!("{glyph} "), Style::default().fg(color)),
+            Span::styled(
+                truncate(&name, width.saturating_sub(2)),
+                Style::default().fg(theme.code),
+            ),
+        ])
+    };
+
+    let mut lines = vec![heading("Reviewers")];
+    if summary.reviewers.is_empty() {
+        lines.push(Line::from(dim("nobody has looked yet", theme)));
+    }
+    for reviewer in &summary.reviewers {
+        let name = if reviewer.is_team {
+            format!("@{} (team)", reviewer.name)
+        } else {
+            format!("@{}", reviewer.name)
+        };
+        lines.push(named(
+            verdict_glyph(reviewer.verdict),
+            name,
+            verdict_color(reviewer.verdict, theme),
+        ));
+    }
+
+    lines.extend([Line::default(), heading("Checks")]);
+    if summary.checks.is_empty() {
+        lines.push(Line::from(dim("no checks", theme)));
+    } else {
+        let mut tally = Vec::new();
+        for state in [
+            CheckState::Failed,
+            CheckState::Running,
+            CheckState::Passed,
+            CheckState::Skipped,
+        ] {
+            let count = summary
+                .checks
+                .iter()
+                .filter(|check| check.state == state)
+                .count();
+            if count == 0 {
+                continue;
+            }
+            if !tally.is_empty() {
+                tally.push(Span::raw("  "));
+            }
+            tally.push(Span::styled(
+                format!("{} {count}", check_glyph(state)),
+                Style::default().fg(check_color(state, theme)),
+            ));
+        }
+        lines.push(Line::from(tally));
+    }
+    for check in summary.checks.iter().filter(|check| {
+        matches!(check.state, CheckState::Failed | CheckState::Running)
+    }) {
+        lines.push(named(
+            check_glyph(check.state),
+            check.name.clone(),
+            check_color(check.state, theme),
+        ));
+    }
+
+    lines.extend([
+        Line::default(),
+        heading("Threads"),
+        Line::from(threads(&summary.threads, theme)),
+        Line::default(),
+        heading("Changes"),
+        Line::from(changes(summary, theme)),
+        Line::default(),
+        heading("Branches"),
+        Line::styled(
+            truncate(&summary.head_ref, width),
+            Style::default().fg(theme.code),
+        ),
+        Line::styled(
+            truncate(&format!("→ {}", summary.base_ref), width),
+            Style::default().fg(theme.muted),
+        ),
+    ]);
+
+    let updated = crate::datetime::format_local(&summary.updated_on);
+    if !updated.is_empty() {
+        lines.extend([
+            Line::default(),
+            heading("Updated"),
+            Line::styled(updated, Style::default().fg(theme.muted)),
+        ]);
+    }
 
     lines
 }

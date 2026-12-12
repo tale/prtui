@@ -1,5 +1,6 @@
 pub mod action;
 pub mod command;
+mod conversation;
 pub mod draft;
 pub mod editor;
 pub mod effect;
@@ -24,7 +25,7 @@ pub use view::View;
 use crate::commits::Pick;
 use crate::expand::{self, Gap, Place, Reveal};
 use crate::layout::rows::ThreadState;
-use crate::layout::{Content, Layout};
+use crate::layout::{self, Content, Layout};
 use crate::overview::{self, FoldState};
 use crate::renderer::{Scheme, Schemes, Segment, Theme};
 use crate::vim::Cursor;
@@ -85,6 +86,25 @@ pub struct TreeRow<'a> {
 pub enum Pane {
     Files,
     Diff,
+}
+
+/// The top-level views of a pull request, in the order the header lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    Conversation,
+    #[default]
+    Files,
+}
+
+impl Tab {
+    pub const ALL: [Self; 2] = [Self::Conversation, Self::Files];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Conversation => "Conversation",
+            Self::Files => "Files",
+        }
+    }
 }
 
 /// Where the reader is.
@@ -397,6 +417,10 @@ struct NavigationState {
     overlay: Cursor,
     overlay_match: Option<usize>,
     overview_folds: FoldState,
+    tab: Tab,
+    conversation: Cursor,
+    /// Conversation entries folded by hand. Threads fold through `folds`.
+    conversation_closed: HashSet<Arc<str>>,
     /// The commit a range selection in the commit panel started on.
     commit_anchor: Option<usize>,
     /// The theme in use when the theme list opened, which closing it restores.
@@ -421,6 +445,9 @@ impl Default for NavigationState {
             overlay: Cursor::default(),
             overlay_match: None,
             overview_folds: FoldState::default(),
+            tab: Tab::Files,
+            conversation: Cursor::default(),
+            conversation_closed: HashSet::new(),
             commit_anchor: None,
             theme_origin: None,
         }
@@ -474,6 +501,7 @@ pub struct App {
     /// The file at head, split into lines, for the paths whose gaps have been
     /// opened. Kept so a second expansion in the same file costs nothing.
     blobs: HashMap<Arc<str>, Arc<[String]>>,
+    conversation_cache: layout::conversation::Cache,
     /// Paths whose contents are on the way, so a gap opened while the first is
     /// in flight waits on the same answer rather than asking twice.
     fetching: HashSet<Arc<str>>,
@@ -505,6 +533,7 @@ impl App {
             keymap: Keymap::default(),
             highlights: HashMap::new(),
             blobs: HashMap::new(),
+            conversation_cache: layout::conversation::Cache::default(),
             fetching: HashSet::new(),
             deferred: None,
         }
@@ -1399,6 +1428,13 @@ impl App {
             submission.is_discard_armed = false;
         }
 
+        if self.navigation.tab == Tab::Conversation
+            && self.navigation.mode == Mode::Normal
+            && self.apply_on_conversation(action, layout)
+        {
+            return;
+        }
+
         let is_commits = self.navigation.mode == Mode::Commits;
         match *action {
             Action::Activate if is_commits => self.activate_commit(layout),
@@ -1450,6 +1486,14 @@ impl App {
             Action::OpenAllFolds => self.fold_all(true, layout),
             Action::CloseAllFolds => self.fold_all(false, layout),
             Action::LeaveThread => self.set_focus(None),
+            Action::OpenTab(tab) => self.open_tab(tab),
+            Action::NextTab(None) => self.step_tab(1, false),
+            Action::NextTab(Some(position)) => {
+                if let Some(&tab) = Tab::ALL.get(position.wrapping_sub(1)) {
+                    self.open_tab(tab);
+                }
+            }
+            Action::PrevTab(count) => self.step_tab(count, true),
             Action::FocusFiles => self.focus_files(),
             Action::FocusDiff => self.focus_diff(),
             Action::StartFind => self.start_find(),

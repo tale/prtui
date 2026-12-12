@@ -41,6 +41,13 @@ const ALIASES: &[(&str, &str)] = &[
     ("bprevious", "prev-file"),
     ("bN", "prev-file"),
     ("bNext", "prev-file"),
+    // Vim's tab pages are the closest thing to these tabs.
+    ("tabn", "next-tab"),
+    ("tabnext", "next-tab"),
+    ("tabp", "prev-tab"),
+    ("tabprevious", "prev-tab"),
+    ("tabN", "prev-tab"),
+    ("tabNext", "prev-tab"),
 ];
 
 /// Resolves a `:` line into the action it names.
@@ -131,6 +138,8 @@ mod tests {
         assert_eq!(run("cn"), Ok(Some(Action::NextComment(1, Threads::Open))));
         assert_eq!(run("cn!"), Ok(Some(Action::NextComment(1, Threads::All))));
         assert_eq!(run("bp"), Ok(Some(Action::PrevFile(1))));
+        assert_eq!(run("tabn"), Ok(Some(Action::NextTab(None))));
+        assert_eq!(run("tabp"), Ok(Some(Action::PrevTab(1))));
     }
 
     #[test]

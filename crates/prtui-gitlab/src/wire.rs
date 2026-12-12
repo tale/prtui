@@ -50,6 +50,8 @@ pub struct WireMergeRequest {
     pub description: Option<String>,
     #[serde(default)]
     pub diff_refs: Option<DiffRefs>,
+    #[serde(default)]
+    pub created_at: String,
 }
 
 impl WireMergeRequest {
@@ -69,6 +71,7 @@ impl WireMergeRequest {
             head_ref: self.source_branch,
             head_oid: Arc::from(self.sha.unwrap_or_default()),
             body: self.description.unwrap_or_default(),
+            created_at: self.created_at,
         }
     }
 }

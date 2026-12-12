@@ -1,3 +1,4 @@
+use super::Tab;
 use crate::expand::Reveal;
 use crate::renderer::Schemes;
 
@@ -30,6 +31,11 @@ pub enum Action {
     OpenAllFolds,
     CloseAllFolds,
     LeaveThread,
+    OpenTab(Tab),
+    /// The tab to the right, or with a count the tab at that position, the
+    /// way Vim's `{count}gt` picks a tab page.
+    NextTab(Option<usize>),
+    PrevTab(usize),
     FocusFiles,
     FocusDiff,
     /// `/` — filters the tree from the files pane, searches the open file from
@@ -154,6 +160,9 @@ impl Action {
                 | Self::CancelSubmit
                 | Self::CycleEvent(_)
                 | Self::OpenOverview
+                | Self::OpenTab(_)
+                | Self::NextTab(_)
+                | Self::PrevTab(_)
                 | Self::OpenCommits
                 | Self::OpenInBrowser
                 | Self::YankLink

@@ -1,3 +1,4 @@
+use super::Tab;
 use super::action::{Action, Edit, Motion, Threads};
 use crate::expand::{self, Reveal};
 
@@ -265,6 +266,30 @@ pub const COMMANDS: &[Command] = &[
         group: "read",
         summary: "the description and the discussion",
         build: |_| Action::OpenOverview,
+    },
+    Command {
+        name: "conversation",
+        group: "read",
+        summary: "the conversation tab",
+        build: |_| Action::OpenTab(Tab::Conversation),
+    },
+    Command {
+        name: "files",
+        group: "read",
+        summary: "the files tab",
+        build: |_| Action::OpenTab(Tab::Files),
+    },
+    Command {
+        name: "next-tab",
+        group: "read",
+        summary: "the tab to the right",
+        build: |count| Action::NextTab(count.0),
+    },
+    Command {
+        name: "prev-tab",
+        group: "read",
+        summary: "the tab to the left",
+        build: |count| Action::PrevTab(count.times()),
     },
     Command {
         name: "commits",

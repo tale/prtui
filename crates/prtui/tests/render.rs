@@ -1259,16 +1259,19 @@ fn the_header_ends_on_an_ellipsis_rather_than_mid_word() {
         terminal.draw(|frame| paint(frame, &app)).unwrap();
 
         let rendered = terminal.backend().to_string();
-        let header = rendered
+        let mut lines = rendered
             .lines()
-            .next()
-            .unwrap()
-            .trim_start_matches('"')
-            .trim_end_matches('"');
+            .map(|line| line.trim_start_matches('"').trim_end_matches('"'));
+        let header = lines.next().unwrap();
+        let tabs = lines.next().unwrap();
 
         assert!(
             header.trim_end().ends_with('…'),
             "at {width} columns: {header:?}"
+        );
+        assert!(
+            tabs.starts_with(" Conversation 6  Files 4 "),
+            "at {width} columns: {tabs:?}"
         );
     }
 }
@@ -1933,12 +1936,13 @@ fn composing_paints_the_rows_the_comment_will_cover() {
                 paint(frame, app);
             })
             .unwrap();
-        let row = Layout::compute(FRAME, app.view()).rows.code_row(4) as u16;
+        let layout = Layout::compute(FRAME, app.view());
+        let row = layout.diff.y + layout.rows.code_row(4) as u16;
 
         terminal
             .backend()
             .buffer()
-            .cell((45, row + 2))
+            .cell((45, row))
             .unwrap()
             .style()
             .bg
@@ -2603,5 +2607,81 @@ fn a_selected_commit_keeps_its_highlight_under_the_cursor() {
     assert_eq!(
         row_background(&app, inner.x, inner.y + 5),
         Some(Theme::dark().selection)
+    );
+}
+
+#[test]
+fn the_conversation_tab_reads_in_a_column_beside_the_summary() {
+    use prtui_core::{Check, CheckState, Reviewer, Summary, Threads, Verdict};
+
+    let mut app = load();
+    let mut input = InputRouter::default();
+    let mut press = |app: &mut App, keys: &str| {
+        for c in keys.chars() {
+            send(
+                &mut input,
+                app,
+                KeyEvent::new(KeyCode::Char(c), Modifiers::NONE),
+            );
+        }
+    };
+
+    // The summary arrives the way the overview asks for it.
+    press(&mut app, "K");
+    let generation = app
+        .take_effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::FetchSummary { generation } => Some(generation),
+            _ => None,
+        })
+        .unwrap();
+    app.receive(AppMessage::Summary {
+        generation,
+        outcome: Ok(Box::new(Summary {
+            author: "andyfeller".into(),
+            base_ref: "trunk".into(),
+            head_ref: "andyfeller/flag-level-disableauth".into(),
+            additions: 12,
+            deletions: 3,
+            changed_files: 4,
+            updated_on: String::new(),
+            comments: 2,
+            checks: vec![Check {
+                name: "lint".into(),
+                state: CheckState::Failed,
+            }],
+            reviewers: vec![Reviewer {
+                name: "williammartin".into(),
+                is_team: false,
+                verdict: Verdict::Approved,
+            }],
+            threads: Threads {
+                unresolved: 1,
+                total: 2,
+                is_truncated: false,
+            },
+        })),
+    });
+    press(&mut app, "K");
+    press(&mut app, "1gt");
+
+    let frame = draw(&app);
+    assert!(frame.contains("▌ ▾ @"), "{frame}");
+    assert!(frame.contains("✓ @williammartin"), "{frame}");
+    assert!(frame.contains("✗ lint"), "{frame}");
+    assert!(
+        !frame.contains("auth_check.go"),
+        "the tree is still drawn: {frame}"
+    );
+
+    let layout = Layout::compute(Rect::new(0, 0, 200, 30), app.view());
+    let sidebar = layout.sidebar.expect("a wide terminal has a sidebar");
+    assert!(layout.diff_pane.width <= 100);
+    assert!(sidebar.x > layout.diff_pane.right());
+    assert!(
+        Layout::compute(Rect::new(0, 0, 80, 30), app.view())
+            .sidebar
+            .is_none()
     );
 }

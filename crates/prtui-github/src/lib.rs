@@ -31,7 +31,7 @@ query($owner:String!, $repo:String!, $number:Int!) {
     pullRequest(number:$number) {
       id number title state isDraft additions deletions changedFiles
       author { login }
-      baseRefName headRefName headRefOid body
+      baseRefName headRefName headRefOid body createdAt
       files(first:100) {
         pageInfo { hasNextPage endCursor }
         nodes { path viewerViewedState }

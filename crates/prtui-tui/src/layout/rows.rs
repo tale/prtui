@@ -764,68 +764,12 @@ impl Builder<'_> {
     /// The whole conversation as rows. The summary row carries the first
     /// comment's header.
     fn content(&self, thread: usize, body_width: usize) -> Vec<BodyRow> {
-        let review = &self.threads[thread];
-        let theme = self.view.theme;
-        let border = ThreadState::of(review).color(theme);
-        let mut content = Vec::new();
-
-        for (comment_index, comment) in review.comments.iter().enumerate() {
-            // Replies run straight into the comment above them otherwise, and a
-            // long exchange reads as one block of text rather than a back and
-            // forth. A blank row is not enough on its own: beside the card's
-            // own background it reads as nothing at all.
-            //
-            // The seam is drawn back, so it stays plainly weaker than the
-            // rule between two whole threads.
-            let index = Some(comment_index);
-            if comment_index > 0 {
-                let seam = card_span(
-                    "┄".repeat(body_width),
-                    theme.dim,
-                    Modifier::empty(),
-                    theme,
-                );
-                content.push(body_row(vec![seam], border, index));
-                content.push(body_row(
-                    comment_header(review, comment_index, theme),
-                    border,
-                    index,
-                ));
-            }
-
-            let toggled = self.view.folds.toggled(&comment.id);
-            for block in markdown::render_blocks(
-                &comment.body,
-                body_width,
-                theme,
-                &toggled,
-            ) {
-                match block {
-                    MarkdownBlock::Text(line) => {
-                        content.push(body_row(line.spans, border, index));
-                    }
-                    MarkdownBlock::Summary { line, details } => {
-                        content.push(BodyRow {
-                            details: Some(details),
-                            ..body_row(line.spans, border, index)
-                        });
-                    }
-                    MarkdownBlock::Image { url, alt } => content.extend(
-                        self.image_rows(&url, &alt, body_width)
-                            .into_iter()
-                            .map(|spans| body_row(spans, border, index)),
-                    ),
-                }
-            }
-        }
-
-        if review.comments.is_empty() {
-            let empty =
-                card_span("no comments", theme.muted, Modifier::empty(), theme);
-            content.push(body_row(vec![empty], border, None));
-        }
-
-        content
+        thread_rows(
+            &self.threads[thread],
+            body_width,
+            self.view.theme,
+            self.view.folds,
+        )
     }
 
     /// An image reads as the link it was: its alt text, or the URL when it
@@ -836,11 +780,87 @@ impl Builder<'_> {
         alt: &str,
         body_width: usize,
     ) -> Vec<Vec<Span<'static>>> {
-        markdown::image_lines(url, alt, None, body_width, self.view.theme)
-            .into_iter()
-            .map(|line| line.spans)
-            .collect()
+        image_rows(url, alt, body_width, self.view.theme)
     }
+}
+
+/// A thread's whole conversation as body rows. The card's summary row above
+/// carries the first comment's header.
+pub fn thread_rows(
+    review: &ReviewThread,
+    body_width: usize,
+    theme: Theme,
+    folds: &Folds,
+) -> Vec<BodyRow> {
+    let border = ThreadState::of(review).color(theme);
+    let mut content = Vec::new();
+
+    for (comment_index, comment) in review.comments.iter().enumerate() {
+        // Replies run straight into the comment above them otherwise, and a
+        // long exchange reads as one block of text rather than a back and
+        // forth. A blank row is not enough on its own: beside the card's
+        // own background it reads as nothing at all.
+        //
+        // The seam is drawn back, so it stays plainly weaker than the
+        // rule between two whole threads.
+        let index = Some(comment_index);
+        if comment_index > 0 {
+            let seam = card_span(
+                "┄".repeat(body_width),
+                theme.dim,
+                Modifier::empty(),
+                theme,
+            );
+            content.push(body_row(vec![seam], border, index));
+            content.push(body_row(
+                comment_header(review, comment_index, theme),
+                border,
+                index,
+            ));
+        }
+
+        let toggled = folds.toggled(&comment.id);
+        for block in
+            markdown::render_blocks(&comment.body, body_width, theme, &toggled)
+        {
+            match block {
+                MarkdownBlock::Text(line) => {
+                    content.push(body_row(line.spans, border, index));
+                }
+                MarkdownBlock::Summary { line, details } => {
+                    content.push(BodyRow {
+                        details: Some(details),
+                        ..body_row(line.spans, border, index)
+                    });
+                }
+                MarkdownBlock::Image { url, alt } => content.extend(
+                    image_rows(&url, &alt, body_width, theme)
+                        .into_iter()
+                        .map(|spans| body_row(spans, border, index)),
+                ),
+            }
+        }
+    }
+
+    if review.comments.is_empty() {
+        let empty =
+            card_span("no comments", theme.muted, Modifier::empty(), theme);
+        content.push(body_row(vec![empty], border, None));
+    }
+
+    content
+}
+
+pub fn image_rows(
+    url: &str,
+    alt: &str,
+    body_width: usize,
+    theme: Theme,
+) -> Vec<Vec<Span<'static>>> {
+    markdown::image_lines(url, alt, None, body_width, theme)
+        .into_iter()
+        .map(|line| line.spans)
+        .collect()
 }
 
 const fn body_row(

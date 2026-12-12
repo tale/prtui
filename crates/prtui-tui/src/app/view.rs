@@ -5,11 +5,12 @@ use super::mode::{Mode, Selection};
 use super::review::Submission;
 use super::{
     App, Card, CommitsState, Composer, Focus, OpenFile, Pane, SummaryState,
-    TreeRow,
+    Tab, TreeRow,
 };
 use crate::commits::Pick;
 use crate::expand::Gap;
 use crate::layout::Layout;
+use crate::layout::conversation;
 use crate::overview::FoldState;
 use crate::renderer::Theme;
 use crate::vim::Cursor;
@@ -98,6 +99,27 @@ impl<'a> View<'a> {
 
     pub fn reviews(self) -> &'a [Review] {
         &self.app.review.reviews
+    }
+
+    pub const fn tab(self) -> Tab {
+        self.app.navigation.tab
+    }
+
+    pub const fn conversation_cursor(self) -> Cursor {
+        self.app.navigation.conversation
+    }
+
+    pub(crate) const fn conversation_closed(self) -> &'a HashSet<Arc<str>> {
+        &self.app.navigation.conversation_closed
+    }
+
+    pub(crate) const fn conversation_cache(self) -> &'a conversation::Cache {
+        &self.app.conversation_cache
+    }
+
+    /// Every thread on the pull request, whatever commits the diff shows.
+    pub fn pr_threads(self) -> impl Iterator<Item = &'a ReviewThread> {
+        self.app.review.threads_by_path.values().flatten()
     }
 
     pub fn commit_span(self) -> Option<(usize, usize)> {

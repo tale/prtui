@@ -291,6 +291,8 @@ pub struct PullRequest {
     pub head_oid: Arc<str>,
     /// Markdown pull request description.
     pub body: String,
+    /// Provider-formatted time the pull request was opened.
+    pub created_at: String,
 }
 
 /// What one metadata fetch yields. The threads travel beside the pull request
