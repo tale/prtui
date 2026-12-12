@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use prtui_core::{
-    Comment, PullRequestOverview, Repo, Review, Summary, Threads,
+    Comment, PullRequestOverview, Repo, Review, ReviewStatus, Summary, Threads,
+    Verdict,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -29,6 +30,61 @@ const NOTES: &str = r"
   }
 ";
 
+// Approval rules only exist in GitLab's enterprise edition. The community
+// edition has none of these fields and refuses any query that names them.
+const APPROVALS_QUERY: &str = r"
+query($path: ID!, $iid: String!) {
+  project(fullPath: $path) {
+    mergeRequest(iid: $iid) {
+      approvalsRequired approvalsLeft
+      approvalState {
+        rules {
+          type
+          groups { nodes { fullPath } }
+          users { nodes { username } }
+        }
+      }
+    }
+  }
+}";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeApprovals {
+    approvals_required: Option<u32>,
+    approvals_left: Option<u32>,
+    approval_state: Option<ApprovalState>,
+}
+
+#[derive(Deserialize)]
+struct ApprovalState {
+    rules: Vec<ApprovalRule>,
+}
+
+#[derive(Deserialize)]
+struct ApprovalRule {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    groups: Option<Nodes<Group>>,
+    users: Option<Nodes<Username>>,
+}
+
+#[derive(Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Group {
+    full_path: String,
+}
+
+#[derive(Deserialize)]
+struct Username {
+    username: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Connection<T> {
@@ -46,6 +102,7 @@ struct PageInfo {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MergeRequest {
+    draft: bool,
     author: Option<WireUser>,
     description: Option<String>,
     source_branch: String,
@@ -136,7 +193,7 @@ fn connection(field: &str, args: &str, selection: &str) -> String {
 fn overview_query() -> String {
     query(&format!(
         r"
-      description sourceBranch targetBranch updatedAt
+      draft description sourceBranch targetBranch updatedAt
       author {{ username name }}
       diffStatsSummary {{ additions deletions fileCount }}
       {}
@@ -174,6 +231,8 @@ fn read(
 ) -> Result<PullRequestOverview> {
     let mr: MergeRequest =
         request(url, token, &overview_query(), &variables, MR_PATH)?;
+    let approval_variables =
+        json!({ "path": variables["path"], "iid": variables["iid"] });
     let stats = mr
         .diff_stats_summary
         .context("GitLab is still preparing this merge request's diff")?;
@@ -239,7 +298,7 @@ query($path: ID!, $id: CiPipelineID!, $first: Int!, $after: String) {{
                 .to_ascii_lowercase(),
         })
         .collect();
-    let approvals = WireApprovals {
+    let approved = WireApprovals {
         approved_by: approvals
             .into_iter()
             .map(|user| WireApproval { user })
@@ -248,11 +307,27 @@ query($path: ID!, $id: CiPipelineID!, $first: Int!, $after: String) {{
     let reviews = reviews(&notes);
     let (discussion, threads) = discussion(notes, number)?;
 
+    // Without the enterprise edition there are no rules to report.
+    let approvals: Option<MergeApprovals> =
+        request(url, token, APPROVALS_QUERY, &approval_variables, MR_PATH).ok();
+    let reviewers = wire::reviewers(&requested, &approved);
+    let required_approvals = approvals
+        .as_ref()
+        .and_then(|approvals| approvals.approvals_required)
+        .filter(|&count| count > 0);
+
     Ok(PullRequestOverview {
         summary: Summary {
-            review_status: prtui_core::ReviewStatus::NoDecision,
-            required_approvals: None,
-            code_owners: Vec::new(),
+            review_status: review_status(
+                mr.draft,
+                &reviewers,
+                approvals.as_ref(),
+            ),
+            required_approvals,
+            code_owners: approvals
+                .as_ref()
+                .map(code_owners)
+                .unwrap_or_default(),
             author: mr
                 .author
                 .as_ref()
@@ -266,13 +341,71 @@ query($path: ID!, $id: CiPipelineID!, $first: Int!, $after: String) {{
             updated_on: mr.updated_at,
             comments: discussion.len() as u32,
             checks,
-            reviewers: wire::reviewers(&requested, &approvals),
+            reviewers,
             threads,
         },
         body: mr.description.unwrap_or_default(),
         discussion,
         reviews,
     })
+}
+
+// GitLab blocks a merge on a requested change, then on approvals still owed.
+// With no approvals required they are optional and nothing is decided.
+fn review_status(
+    is_draft: bool,
+    reviewers: &[prtui_core::Reviewer],
+    approvals: Option<&MergeApprovals>,
+) -> ReviewStatus {
+    if is_draft {
+        return ReviewStatus::Draft;
+    }
+    if reviewers
+        .iter()
+        .any(|reviewer| reviewer.verdict == Verdict::ChangesRequested)
+    {
+        return ReviewStatus::ChangesRequested;
+    }
+
+    let Some(approvals) = approvals else {
+        return ReviewStatus::NoDecision;
+    };
+    match (approvals.approvals_required, approvals.approvals_left) {
+        (Some(required), Some(0)) if required > 0 => ReviewStatus::Approved,
+        (Some(required), _) if required > 0 => ReviewStatus::ReviewRequired,
+        _ => ReviewStatus::NoDecision,
+    }
+}
+
+// The groups and users the code owner rules name, each once.
+fn code_owners(approvals: &MergeApprovals) -> Vec<String> {
+    let rules = approvals
+        .approval_state
+        .iter()
+        .flat_map(|state| &state.rules)
+        .filter(|rule| rule.kind.as_deref() == Some("CODE_OWNER"));
+
+    let mut owners: Vec<String> = Vec::new();
+    for rule in rules {
+        let groups = rule
+            .groups
+            .iter()
+            .flat_map(|groups| &groups.nodes)
+            .map(|group| &group.full_path);
+        let users = rule
+            .users
+            .iter()
+            .flat_map(|users| &users.nodes)
+            .map(|user| &user.username);
+
+        for owner in groups.chain(users) {
+            if !owners.contains(owner) {
+                owners.push(owner.clone());
+            }
+        }
+    }
+
+    owners
 }
 
 fn request<T: DeserializeOwned>(
@@ -431,6 +564,72 @@ mod tests {
             "discussion": {"id":format!("gid://gitlab/Discussion/{discussion}")}
         }))
         .unwrap()
+    }
+
+    fn approvals(required: u32, left: u32) -> MergeApprovals {
+        serde_json::from_value(json!({
+            "approvalsRequired": required,
+            "approvalsLeft": left,
+            "approvalState": {"rules": [
+                {"type": "REGULAR", "groups": {"nodes": [{"fullPath": "org/leads"}]},
+                 "users": {"nodes": []}},
+                {"type": "CODE_OWNER", "groups": {"nodes": [{"fullPath": "org/platform/infra"}]},
+                 "users": {"nodes": [{"username": "alice"}]}},
+                {"type": "CODE_OWNER", "groups": {"nodes": [{"fullPath": "org/platform/infra"}]},
+                 "users": {"nodes": []}}
+            ]}
+        }))
+        .unwrap()
+    }
+
+    fn reviewer(verdict: Verdict) -> prtui_core::Reviewer {
+        prtui_core::Reviewer {
+            name: "bob".into(),
+            is_team: false,
+            verdict,
+        }
+    }
+
+    #[test]
+    fn code_owners_come_from_the_code_owner_rules_only() {
+        assert_eq!(
+            code_owners(&approvals(2, 1)),
+            ["org/platform/infra", "alice"]
+        );
+    }
+
+    #[test]
+    fn the_review_stands_where_the_approval_rules_put_it() {
+        let waiting = [reviewer(Verdict::Waiting)];
+        let blocked = [reviewer(Verdict::ChangesRequested)];
+
+        assert_eq!(
+            review_status(true, &blocked, Some(&approvals(2, 2))),
+            ReviewStatus::Draft
+        );
+        assert_eq!(
+            review_status(false, &blocked, Some(&approvals(2, 0))),
+            ReviewStatus::ChangesRequested
+        );
+        assert_eq!(
+            review_status(false, &waiting, Some(&approvals(2, 1))),
+            ReviewStatus::ReviewRequired
+        );
+        assert_eq!(
+            review_status(false, &waiting, Some(&approvals(2, 0))),
+            ReviewStatus::Approved
+        );
+
+        // Optional approvals, and the community edition's missing rules,
+        // decide nothing.
+        assert_eq!(
+            review_status(false, &waiting, Some(&approvals(0, 0))),
+            ReviewStatus::NoDecision
+        );
+        assert_eq!(
+            review_status(false, &waiting, None),
+            ReviewStatus::NoDecision
+        );
     }
 
     #[test]
