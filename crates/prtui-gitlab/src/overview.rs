@@ -547,6 +547,7 @@ fn discussion(
                 body: note.body,
                 created_at: note.created_at,
                 is_pending: false,
+                review: None,
             });
         }
     }

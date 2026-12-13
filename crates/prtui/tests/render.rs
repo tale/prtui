@@ -1270,7 +1270,7 @@ fn the_header_ends_on_an_ellipsis_rather_than_mid_word() {
             "at {width} columns: {header:?}"
         );
         assert!(
-            tabs.starts_with(" Conversation 6  Files 4 "),
+            tabs.starts_with(" Conversation 7  Files 4 "),
             "at {width} columns: {tabs:?}"
         );
     }

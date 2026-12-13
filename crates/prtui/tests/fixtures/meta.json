@@ -44,6 +44,9 @@
                     "createdAt": "2024-04-29T14:06:54Z",
                     "fullDatabaseId": "1583153997",
                     "id": "PRRC_fixture_0_0",
+                    "pullRequestReview": {
+                      "id": "PRR_0"
+                    },
                     "state": "SUBMITTED"
                   }
                 ]
@@ -76,6 +79,9 @@
                     "createdAt": "2024-04-29T14:59:46Z",
                     "fullDatabaseId": "1583153998",
                     "id": "PRRC_fixture_1_0",
+                    "pullRequestReview": {
+                      "id": "PRR_2"
+                    },
                     "state": "SUBMITTED"
                   }
                 ]

@@ -3377,13 +3377,66 @@ fn the_conversation_tab_pins_the_description_above_the_newest_entry() {
         }
         .unwrap_or_else(|| panic!("{entry:?} is not in the pull request"))
     };
-    let dates: Vec<String> = entries[1..].iter().map(at).collect();
+    // A thread under its review goes with the review rather than its own
+    // date.
+    let is_nested = |entry: &Entry| {
+        let Entry::Thread(id) = entry else {
+            return false;
+        };
+        view.pr_threads().any(|thread| {
+            thread.id == *id
+                && thread.comments[0].review.as_ref().is_some_and(|review| {
+                    view.reviews().iter().any(|listed| listed.id == *review)
+                })
+        })
+    };
+    let dates: Vec<String> = entries[1..]
+        .iter()
+        .filter(|entry| !is_nested(entry))
+        .map(at)
+        .collect();
+    assert!(dates.is_sorted_by(|a, b| a >= b), "{dates:?}");
 
     let total = view.discussion.len()
         + view.reviews().len()
         + view.pr_threads().count();
-    assert_eq!(dates.len(), total, "{entries:?}");
-    assert!(dates.is_sorted_by(|a, b| a >= b), "{dates:?}");
+    assert_eq!(entries.len() - 1, total, "{entries:?}");
+}
+
+#[test]
+fn a_thread_sits_under_the_review_that_started_it() {
+    use prtui_tui::layout::conversation::Entry;
+
+    let mut app = load();
+    press(&mut app, "1gt");
+
+    let review = Entry::Review("PRR_2".into());
+    let nested = Entry::Thread("PRRT_kwDODKw3uc48RxjH".into());
+    let standalone = Entry::Thread("PRRT_kwDODKw3uc48Rk4m".into());
+    let position = |app: &App, entry: &Entry| {
+        page(app)
+            .entries()
+            .iter()
+            .position(|listed| listed == entry)
+    };
+    let indent = |app: &App, entry: &Entry| {
+        let page = page(app);
+        (0..page.len())
+            .find(|&row| page.entry_at(row) == Some(entry))
+            .map(|row| page.get(row).unwrap().indent)
+    };
+    assert_eq!(
+        position(&app, &nested),
+        position(&app, &review).map(|at| at + 1)
+    );
+    assert!(indent(&app, &nested) > indent(&app, &review));
+    assert_eq!(indent(&app, &standalone), indent(&app, &review));
+
+    go_to_entry(&mut app, &review);
+    press(&mut app, "za");
+    assert_eq!(position(&app, &nested), None);
+    press(&mut app, "za");
+    assert!(position(&app, &nested).is_some());
 }
 
 #[test]

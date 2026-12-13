@@ -226,6 +226,7 @@ struct WireComment {
     author: Option<Author>,
     body: String,
     created_at: String,
+    pull_request_review: Option<WireReview>,
 }
 
 /// `fullDatabaseId` is a `BigInt`, serialized as a string by GitHub. Older
@@ -275,15 +276,33 @@ struct WireTotal {
 }
 
 /// Every reply to a thread files a bodiless `COMMENTED` review of its own, so
-/// those are dropped; the comments they carry already live in the diff.
-pub fn reviews(nodes: Vec<WirePastReview>) -> Vec<Review> {
+/// those are dropped; the comments they carry already live in their threads.
+/// A bodiless review that started one of `threads` is kept, since the thread
+/// is what it says.
+pub fn reviews(
+    nodes: Vec<WirePastReview>,
+    threads: &[ReviewThread],
+) -> Vec<Review> {
+    let is_started = |id: &str| {
+        threads.iter().any(|thread| {
+            thread
+                .comments
+                .first()
+                .and_then(|comment| comment.review.as_deref())
+                == Some(id)
+        })
+    };
+
     nodes
         .into_iter()
         .filter_map(|review| {
             let verdict = match review.state.as_str() {
                 "APPROVED" => Verdict::Approved,
                 "CHANGES_REQUESTED" => Verdict::ChangesRequested,
-                "COMMENTED" if !review.body.trim().is_empty() => {
+                "COMMENTED"
+                    if !review.body.trim().is_empty()
+                        || is_started(&review.id) =>
+                {
                     Verdict::Commented
                 }
                 _ => return None,
@@ -311,6 +330,7 @@ impl From<WireDiscussionComment> for Comment {
             body: comment.body,
             created_at: comment.created_at,
             is_pending: false,
+            review: None,
         }
     }
 }
@@ -324,6 +344,7 @@ impl From<WireComment> for Comment {
             body: comment.body,
             created_at: comment.created_at,
             is_pending: comment.state == "PENDING",
+            review: comment.pull_request_review.map(|review| review.id.into()),
         }
     }
 }
@@ -371,7 +392,15 @@ fn into_meta(response: Response) -> Result<Meta> {
         .and_then(|repository| repository.pull_request)
         .context("PR not found in graphql response")?;
 
+    let threads: Vec<ReviewThread> = pr
+        .review_threads
+        .nodes
+        .into_iter()
+        .map(Into::into)
+        .collect();
+
     Ok(Meta {
+        reviews: reviews(pr.reviews.nodes, &threads),
         viewed: pr
             .files
             .nodes
@@ -398,14 +427,8 @@ fn into_meta(response: Response) -> Result<Meta> {
             body: pr.body,
             created_at: pr.created_at,
         },
-        threads: pr
-            .review_threads
-            .nodes
-            .into_iter()
-            .map(Into::into)
-            .collect(),
+        threads,
         discussion: pr.discussion.nodes.into_iter().map(Into::into).collect(),
-        reviews: reviews(pr.reviews.nodes),
     })
 }
 
@@ -884,27 +907,50 @@ index 6666666..0000000
                 "comments": { "totalCount": 1 },
             })
         };
-        let mut pr = pull_request(&json!([]));
+        let comment = |id: &str, review: &str| {
+            json!({
+                "id": id, "state": "SUBMITTED", "fullDatabaseId": "1",
+                "author": { "login": "alice" }, "body": "hi",
+                "createdAt": "now", "pullRequestReview": { "id": review },
+            })
+        };
+        let threads = json!([{
+            "id": "PRRT_1",
+            "path": "src/main.rs",
+            "subjectType": "LINE",
+            "line": 12,
+            "originalLine": 12,
+            "startLine": null,
+            "diffSide": "RIGHT",
+            "startDiffSide": null,
+            "isResolved": false,
+            "isOutdated": false,
+            "viewerCanResolve": true,
+            "viewerCanUnresolve": false,
+            "comments": { "nodes": [
+                comment("PRRC_1", "PRR_5"),
+                comment("PRRC_2", "PRR_2"),
+            ] },
+        }]);
+        let mut pr = pull_request(&threads);
         pr["reviews"] = json!({ "nodes": [
             review("PRR_1", "CHANGES_REQUESTED", ""),
             review("PRR_2", "COMMENTED", ""),
             review("PRR_3", "COMMENTED", "a few nits"),
             review("PRR_4", "APPROVED", ""),
+            review("PRR_5", "COMMENTED", ""),
         ] });
 
         let parsed = meta(response(&pr)).unwrap();
-        let verdicts: Vec<_> =
-            parsed.reviews.iter().map(|review| review.verdict).collect();
+        let ids: Vec<&str> =
+            parsed.reviews.iter().map(|review| &*review.id).collect();
 
+        // PRR_5 started the thread, so it is kept for the thread to sit under.
+        assert_eq!(ids, ["PRR_1", "PRR_3", "PRR_4", "PRR_5"]);
         assert_eq!(
-            verdicts,
-            [
-                Verdict::ChangesRequested,
-                Verdict::Commented,
-                Verdict::Approved
-            ]
+            parsed.threads[0].comments[1].review.as_deref(),
+            Some("PRR_2")
         );
-        assert_eq!(parsed.reviews[1].body, "a few nits");
     }
 
     #[test]

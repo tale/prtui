@@ -302,6 +302,7 @@ mod tests {
             body: "ship it".into(),
             created_at: "2026-09-03T10:00:00Z".into(),
             is_pending: false,
+            review: None,
         }
     }
 

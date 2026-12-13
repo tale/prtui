@@ -249,6 +249,7 @@ impl WireNote {
             body: self.body,
             created_at: self.created_at,
             is_pending: false,
+            review: None,
         }
     }
 }
@@ -386,6 +387,7 @@ impl WireDraftNote {
             body: self.note,
             created_at: String::new(),
             is_pending: true,
+            review: None,
         };
 
         let Some(position) = self.position.filter(WirePosition::is_anchored)
