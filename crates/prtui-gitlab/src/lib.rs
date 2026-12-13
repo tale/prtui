@@ -587,6 +587,19 @@ async fn submit_review(
     Ok(())
 }
 
+async fn add_comment(repo: &Repo, number: u32, body: String) -> Result<()> {
+    send_json(
+        repo,
+        Method::Post,
+        format!("/merge_requests/{number}/notes"),
+        serde_json::json!({ "body": body }),
+        "comment",
+    )
+    .await?;
+
+    Ok(())
+}
+
 async fn reply(
     repo: &Repo,
     number: u32,
@@ -794,6 +807,15 @@ impl Provider for GitLab {
         body: String,
     ) -> Result<()> {
         submit_review(repo, parent, event, body).await
+    }
+
+    async fn add_comment(
+        self,
+        repo: &Repo,
+        number: u32,
+        body: String,
+    ) -> Result<()> {
+        add_comment(repo, number, body).await
     }
 
     async fn reply(

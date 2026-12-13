@@ -1,7 +1,7 @@
 use super::draft::{self, Attachment, Draft, Sync};
 use super::editor::CommentEditor;
 use super::effect::Effect;
-use super::{App, Card, Composer, Mode, Pane, Selection, Target};
+use super::{App, Card, Composer, Mode, Pane, Selection, Tab, Target};
 use crate::layout::Layout;
 use crate::layout::rows::ThreadState;
 use prtui_core::{NewThread, Parent, ReviewThread};
@@ -54,6 +54,9 @@ pub enum Request {
         in_reply_to: Arc<str>,
         body: String,
     },
+    Comment {
+        body: String,
+    },
     Resolve {
         thread_id: Arc<str>,
         is_resolved: bool,
@@ -86,6 +89,7 @@ pub enum Sent {
     CommentDeleted(u64),
     Review,
     Reply,
+    Comment,
     Resolution(bool),
     /// The path is what the mark is held against, since the app keeps this one
     /// itself rather than reading it back.
@@ -307,12 +311,19 @@ impl App {
     }
 
     fn start_reply(&mut self, id: &str, layout: &Layout) {
+        if self.open_reply(id) {
+            self.scroll_into_view(layout, layout.viewport_once_docked());
+        }
+    }
+
+    // Opens the composer on a reply to thread `id`, and says whether it did.
+    pub(super) fn open_reply(&mut self, id: &str) -> bool {
         let Some(thread) = self.thread(id) else {
-            return;
+            return false;
         };
         let Some(in_reply_to) = thread.reply_target() else {
             self.runtime.status = "this thread cannot be replied to".into();
-            return;
+            return false;
         };
 
         self.prompts.composer = Some(Composer::new(
@@ -321,7 +332,7 @@ impl App {
             thread.path.clone(),
         ));
         self.navigation.mode = Mode::Insert;
-        self.scroll_into_view(layout, layout.viewport_once_docked());
+        true
     }
 
     pub(super) fn thread(&self, id: &str) -> Option<&ReviewThread> {
@@ -613,6 +624,7 @@ impl App {
                 "review submitted".into()
             }
             Ok(Sent::Reply) => "reply posted".into(),
+            Ok(Sent::Comment) => "comment posted".into(),
             Ok(Sent::Resolution(true)) => "thread resolved".into(),
             Ok(Sent::Resolution(false)) => "thread unresolved".into(),
             Ok(Sent::Viewed { path, is_viewed }) => {
@@ -751,11 +763,23 @@ impl App {
         };
 
         let body = composer.editor.trimmed_text();
+        let is_dirty = composer.is_dirty();
 
         self.navigation.mode = Mode::Normal;
         self.navigation.selection = None;
 
         let saved = match composer.target {
+            // A quote left as it was opened says nothing of its own.
+            Target::Conversation => {
+                if body.is_empty() || !is_dirty {
+                    self.runtime.status = "empty comment discarded".into();
+                    return;
+                }
+
+                self.send(Request::Comment { body });
+                self.runtime.status = "sending comment…".into();
+                return;
+            }
             Target::Reply { in_reply_to } => {
                 if body.is_empty() {
                     self.runtime.status = "empty reply discarded".into();
@@ -787,8 +811,11 @@ impl App {
         // The note that was just written takes the focus, so it can be read
         // back, reopened, or thrown away without hunting for it. A file note
         // has no line to leave the cursor on, which is what makes this the only
-        // way back to one.
-        self.set_focus(saved.map(Card::Draft));
+        // way back to one. A reply written on the conversation tab leaves the
+        // diff as it was.
+        if self.navigation.tab == Tab::Files {
+            self.set_focus(saved.map(Card::Draft));
+        }
     }
 
     /// Files a composed body as a draft, revising `replacing` when the composer

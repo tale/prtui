@@ -612,6 +612,30 @@ async fn exercise_live_review_edges() -> Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "posts and deletes a comment on an expendable merge request"]
+async fn exercise_live_comment() -> Result<()> {
+    let (repo, number) = target()?;
+    anyhow::ensure!(
+        std::env::var("PRTUI_GITLAB_TEST_WRITE").as_deref() == Ok("yes"),
+        "set PRTUI_GITLAB_TEST_WRITE=yes"
+    );
+    let body = format!("prtui-live-comment-{}: 日本語", std::process::id());
+    GitLab.add_comment(&repo, number, body.clone()).await?;
+
+    let meta = GitLab.fetch_meta(&repo, number, |_| {}).await?;
+    let comment = meta
+        .discussion
+        .iter()
+        .find(|comment| comment.body == body)
+        .context("the comment is not in the discussion")?;
+    GitLab
+        .delete_comment(&repo, Arc::clone(&comment.id))
+        .await?;
+    println!("posted and deleted a merge request comment");
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "changes review verdicts on a disposable MR with the current user assigned as reviewer"]
 async fn exercise_live_review_states() -> Result<()> {
     let (repo, number) = target()?;

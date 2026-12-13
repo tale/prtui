@@ -235,6 +235,8 @@ pub enum Target {
     /// The whole file. `replacing` names the draft being revised, since a file
     /// takes one remark rather than a stack of them.
     File { replacing: Option<u64> },
+    /// A new comment in the pull request's own conversation.
+    Conversation,
 }
 
 /// An in-progress comment: the editor buffer plus where it will land.

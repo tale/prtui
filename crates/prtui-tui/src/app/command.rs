@@ -312,7 +312,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "file-comment",
         group: "respond",
-        summary: "write a note about the whole file",
+        summary: "write a note about the whole file or pull request",
         build: |_| Action::StartFileComment,
     },
     Command {
