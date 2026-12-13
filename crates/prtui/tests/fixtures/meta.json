@@ -97,6 +97,7 @@
               "state": "APPROVED",
               "submittedAt": "2024-04-25T19:55:42Z",
               "id": "PRR_1",
+              "fullDatabaseId": 2015555,
               "body": "",
               "comments": {
                 "totalCount": 0

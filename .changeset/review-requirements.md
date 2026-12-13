@@ -2,4 +2,4 @@
 default: minor
 ---
 
-The summary sidebar shows required approvals and code owners for GitHub pull requests.
+The Conversation tab shows required approvals and code owners on GitHub and GitLab Premium.

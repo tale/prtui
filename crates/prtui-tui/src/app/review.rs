@@ -408,6 +408,10 @@ impl App {
             self.runtime.status = "no thread selected".into();
             return;
         };
+        self.toggle_thread_resolved(id);
+    }
+
+    pub(super) fn toggle_thread_resolved(&mut self, id: Arc<str>) {
         let Some(thread) = self.thread(&id) else {
             return;
         };

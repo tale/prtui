@@ -32,6 +32,19 @@ pub trait Provider: Copy + Send + 'static {
         reply_target: &str,
     ) -> String;
 
+    /// Returns the browser URL for a pull request comment outside any review
+    /// thread, identified by its `reply_target`.
+    fn discussion_url(
+        self,
+        repo: &Repo,
+        number: u32,
+        reply_target: &str,
+    ) -> String;
+
+    /// Returns the browser URL for a submitted review, identified by its
+    /// `link_target`.
+    fn review_url(self, repo: &Repo, number: u32, link_target: &str) -> String;
+
     /// Returns a permalink to a file or inclusive line range at `commit`.
     fn blob_url(
         self,

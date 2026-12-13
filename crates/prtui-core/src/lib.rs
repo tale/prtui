@@ -331,6 +331,8 @@ pub struct Review {
     pub submitted_at: String,
     /// Number of inline comments filed with the review.
     pub comments: u32,
+    /// Opaque provider identifier used to link to the review.
+    pub link_target: Option<Arc<str>>,
 }
 
 /// One commit on a pull request's head branch.

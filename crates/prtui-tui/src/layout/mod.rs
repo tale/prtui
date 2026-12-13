@@ -146,6 +146,14 @@ impl Layout {
         }
     }
 
+    /// The whole frame this was laid out in.
+    pub const fn area(&self) -> Rect {
+        Rect {
+            height: self.status.y + self.status.height - self.header.y,
+            ..self.header
+        }
+    }
+
     pub const fn diff_viewport(&self) -> usize {
         self.diff.height as usize
     }

@@ -2,4 +2,4 @@
 default: minor
 ---
 
-Pull requests now have a Conversation tab next to Files, switched with Shift-Tab.
+Reviews now have a Conversation tab, opened with `K` or Shift-Tab, replacing the summary panel.

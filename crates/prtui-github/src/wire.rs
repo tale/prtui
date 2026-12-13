@@ -260,6 +260,7 @@ pub struct WireDiscussionComment {
 #[serde(rename_all = "camelCase")]
 pub struct WirePastReview {
     id: String,
+    full_database_id: Option<RestId>,
     state: String,
     author: Option<Author>,
     body: String,
@@ -295,6 +296,7 @@ pub fn reviews(nodes: Vec<WirePastReview>) -> Vec<Review> {
                 body: review.body,
                 submitted_at: review.submitted_at.unwrap_or_default(),
                 comments: review.comments.total_count,
+                link_target: review.full_database_id.map(RestId::value),
             })
         })
         .collect()

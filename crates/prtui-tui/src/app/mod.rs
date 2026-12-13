@@ -1406,6 +1406,15 @@ impl App {
             return;
         }
 
+        // The conversation is about the whole pull request, whatever commits
+        // the diff is narrowed to.
+        if self.navigation.tab == Tab::Conversation
+            && self.navigation.mode == Mode::Normal
+            && self.apply_on_conversation(action, layout)
+        {
+            return;
+        }
+
         // Only a second escape discards, so every other key stands the composer
         // back down.
         if self.review.scope.is_some() && action.is_review_write() {
@@ -1423,13 +1432,6 @@ impl App {
             && let Some(submission) = self.prompts.submission.as_mut()
         {
             submission.is_discard_armed = false;
-        }
-
-        if self.navigation.tab == Tab::Conversation
-            && self.navigation.mode == Mode::Normal
-            && self.apply_on_conversation(action, layout)
-        {
-            return;
         }
 
         let is_commits = self.navigation.mode == Mode::Commits;
@@ -1529,6 +1531,9 @@ impl App {
             Action::EditDraft => self.edit_draft(layout),
             Action::DeleteDraft => self.delete_draft(),
             Action::ToggleResolved => self.toggle_resolved(),
+            Action::ShowInDiff => {
+                self.runtime.status = "already in the diff".into();
+            }
             Action::ToggleViewed => self.toggle_viewed(layout),
             Action::Expand(reveal) => self.expand(reveal),
             Action::ExpandFile => self.expand_file(),

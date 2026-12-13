@@ -70,6 +70,8 @@ pub enum Action {
     DeleteDraft,
     /// Resolve the focused thread, or reopen it if it is already resolved.
     ToggleResolved,
+    /// Open the diff at the thread under the cursor.
+    ShowInDiff,
     /// Mark the open file as read through, or clear the mark.
     ToggleViewed,
     /// Pull part of the run of hidden lines the cursor rests on into the diff.
@@ -154,6 +156,7 @@ impl Action {
                 | Self::EditDraft
                 | Self::DeleteDraft
                 | Self::ToggleResolved
+                | Self::ShowInDiff
                 | Self::ToggleViewed
                 | Self::StartSubmit
                 | Self::CommitSubmit
