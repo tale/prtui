@@ -292,6 +292,12 @@ pub const COMMANDS: &[Command] = &[
         build: |count| Action::PrevTab(count.times()),
     },
     Command {
+        name: "show-in-diff",
+        group: "read",
+        summary: "the thread's place in the diff",
+        build: |_| Action::ShowInDiff,
+    },
+    Command {
         name: "commits",
         group: "read",
         summary: "pick the commits the diff shows",

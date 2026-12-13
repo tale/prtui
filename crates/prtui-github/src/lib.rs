@@ -39,7 +39,7 @@ query($owner:String!, $repo:String!, $number:Int!) {
       }
       pendingReview: reviews(first:1, states:[PENDING]) { nodes { id } }
       reviews(last:100, states:[APPROVED, CHANGES_REQUESTED, COMMENTED]) {
-        nodes { id state author { login } body submittedAt comments { totalCount } }
+        nodes { id fullDatabaseId state author { login } body submittedAt comments { totalCount } }
       }
       discussion: comments(first:100) {
         pageInfo { hasNextPage endCursor }
@@ -245,7 +245,7 @@ query($owner:String!, $repo:String!, $number:Int!, $includeProse:Boolean!) {
         nodes { id fullDatabaseId author { login } body createdAt }
       }
       reviews(last:100, states:[APPROVED, CHANGES_REQUESTED, COMMENTED]) @include(if:$includeProse) {
-        nodes { id state author { login } body submittedAt comments { totalCount } }
+        nodes { id fullDatabaseId state author { login } body submittedAt comments { totalCount } }
       }
       reviewRequests(first:100) {
         nodes {
@@ -2189,6 +2189,25 @@ impl Provider for GitHub {
     ) -> String {
         format!(
             "{}#discussion_r{reply_target}",
+            self.pull_request_url(repo, number)
+        )
+    }
+
+    fn discussion_url(
+        self,
+        repo: &Repo,
+        number: u32,
+        reply_target: &str,
+    ) -> String {
+        format!(
+            "{}#issuecomment-{reply_target}",
+            self.pull_request_url(repo, number)
+        )
+    }
+
+    fn review_url(self, repo: &Repo, number: u32, link_target: &str) -> String {
+        format!(
+            "{}#pullrequestreview-{link_target}",
             self.pull_request_url(repo, number)
         )
     }

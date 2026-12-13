@@ -92,6 +92,12 @@ fn resolve_link<P: Provider>(
         Link::Comment(reply_target) => {
             provider.comment_url(repo, number, reply_target)
         }
+        Link::Discussion(reply_target) => {
+            provider.discussion_url(repo, number, reply_target)
+        }
+        Link::Review(link_target) => {
+            provider.review_url(repo, number, link_target)
+        }
         Link::Blob {
             commit,
             path,

@@ -641,7 +641,7 @@ impl App {
         "no more comments".into()
     }
 
-    fn comment_stops(
+    pub(super) fn comment_stops(
         &self,
         index: usize,
         threads: Threads,

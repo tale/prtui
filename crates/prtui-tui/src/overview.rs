@@ -361,6 +361,7 @@ mod tests {
             body: body.into(),
             submitted_at: submitted_at.into(),
             comments: 3,
+            link_target: None,
         }
     }
 

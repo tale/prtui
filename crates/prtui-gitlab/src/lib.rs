@@ -654,6 +654,19 @@ impl Provider for GitLab {
         )
     }
 
+    fn discussion_url(
+        self,
+        repo: &Repo,
+        number: u32,
+        reply_target: &str,
+    ) -> String {
+        self.comment_url(repo, number, reply_target)
+    }
+
+    fn review_url(self, repo: &Repo, number: u32, link_target: &str) -> String {
+        format!("{}#note_{link_target}", self.pull_request_url(repo, number))
+    }
+
     fn blob_url(
         self,
         repo: &Repo,

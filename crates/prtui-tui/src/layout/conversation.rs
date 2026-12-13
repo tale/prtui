@@ -45,6 +45,8 @@ pub struct Row {
     /// The card's border. A row without one is the gap between two cards.
     pub border: Option<Color>,
     pub entry: Option<usize>,
+    /// Which of a thread's comments the row belongs to.
+    pub comment: Option<usize>,
     /// The `<details>` this row is the summary of, by comment id and index.
     pub details: Option<(Arc<str>, usize)>,
 }
@@ -297,7 +299,7 @@ impl Builder<'_, '_> {
             )],
             &pr.created_at,
         );
-        self.push_entry(entry, theme.accent, header);
+        self.push_entry(entry, theme.accent, header, None);
 
         if !is_open {
             return;
@@ -331,7 +333,7 @@ impl Builder<'_, '_> {
             )],
             &comment.created_at,
         );
-        self.push_entry(entry, theme.accent, header);
+        self.push_entry(entry, theme.accent, header, None);
 
         if is_open {
             self.push_markdown(&comment.id, &comment.body, theme.accent);
@@ -359,7 +361,7 @@ impl Builder<'_, '_> {
             vec![card_span(verdict, color, Modifier::BOLD, theme)],
             &review.submitted_at,
         );
-        self.push_entry(entry, color, header);
+        self.push_entry(entry, color, header, None);
 
         if is_open {
             self.push_markdown(&review.id, &review.body, color);
@@ -416,7 +418,7 @@ impl Builder<'_, '_> {
             ],
             at,
         );
-        self.push_entry(entry, color, header);
+        self.push_entry(entry, color, header, Some(0));
 
         if !is_open {
             return;
@@ -427,7 +429,7 @@ impl Builder<'_, '_> {
                 row.comment.zip(row.details).map(|(index, details)| {
                     (thread.comments[index].id.clone(), details)
                 });
-            self.push(row.spans, color, details);
+            self.push(row.spans, color, row.comment, details);
         }
     }
 
@@ -471,35 +473,39 @@ impl Builder<'_, '_> {
         entry: Entry,
         border: Color,
         header: Vec<Span<'static>>,
+        comment: Option<usize>,
     ) {
         if !self.rows.all.is_empty() {
             self.rows.all.push(Row {
                 spans: Vec::new(),
                 border: None,
                 entry: None,
+                comment: None,
                 details: None,
             });
         }
 
         self.rows.starts.push(self.rows.all.len());
         self.rows.entries.push(entry);
-        self.push_row(header, border);
+        self.push(header, border, comment, None);
     }
 
     fn push_row(&mut self, spans: Vec<Span<'static>>, border: Color) {
-        self.push(spans, border, None);
+        self.push(spans, border, None, None);
     }
 
     fn push(
         &mut self,
         spans: Vec<Span<'static>>,
         border: Color,
+        comment: Option<usize>,
         details: Option<(Arc<str>, usize)>,
     ) {
         self.rows.all.push(Row {
             spans,
             border: Some(border),
             entry: Some(self.rows.entries.len() - 1),
+            comment,
             details,
         });
     }
@@ -513,7 +519,12 @@ impl Builder<'_, '_> {
             match block {
                 MarkdownBlock::Text(line) => self.push_row(line.spans, border),
                 MarkdownBlock::Summary { line, details } => {
-                    self.push(line.spans, border, Some((id.clone(), details)));
+                    self.push(
+                        line.spans,
+                        border,
+                        None,
+                        Some((id.clone(), details)),
+                    );
                 }
                 MarkdownBlock::Image { url, alt } => {
                     for spans in

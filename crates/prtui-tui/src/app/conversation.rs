@@ -1,7 +1,10 @@
-use super::action::Action;
+use super::action::{Action, Threads};
+use super::effect::Effect;
+use super::link::{Errand, Link};
 use super::{App, Card, SummaryState, Tab};
 use crate::layout::Layout;
 use crate::layout::conversation::Entry;
+use std::sync::Arc;
 
 impl App {
     pub(super) fn open_tab(&mut self, tab: Tab) {
@@ -61,6 +64,32 @@ impl App {
             Action::CloseFold => self.fold_entry(Some(false), layout),
             Action::OpenAllFolds => self.fold_all_entries(true, layout),
             Action::CloseAllFolds => self.fold_all_entries(false, layout),
+            Action::OpenInBrowser => {
+                let link = self.entry_link(layout);
+                self.runtime.status = match &link {
+                    Some(Link::Review(_)) => "opening the review",
+                    Some(Link::PullRequest) | None => {
+                        "opening the pull request"
+                    }
+                    Some(_) => "opening the comment",
+                }
+                .into();
+                self.runtime.effects.push(Effect::Errand(Errand::Open(
+                    link.unwrap_or(Link::PullRequest),
+                )));
+            }
+            Action::YankLink => {
+                let link = self.entry_link(layout).unwrap_or(Link::PullRequest);
+                self.runtime.status = "yanked link".into();
+                self.runtime
+                    .effects
+                    .push(Effect::Errand(Errand::Copy(link)));
+            }
+            Action::ToggleResolved => match self.thread_here(layout) {
+                Some(id) => self.toggle_thread_resolved(id),
+                None => self.runtime.status = "no thread here".into(),
+            },
+            Action::ShowInDiff => self.show_in_diff(layout),
             // Escape on the files tab drops whatever the diff holds, which is
             // out of sight from here.
             Action::Escape => {}
@@ -81,6 +110,89 @@ impl App {
             }
         }
         true
+    }
+
+    fn entry_here<'a>(&self, layout: &'a Layout) -> Option<&'a Entry> {
+        layout
+            .conversation
+            .as_ref()?
+            .entry_at(self.navigation.conversation.index)
+    }
+
+    fn thread_here(&self, layout: &Layout) -> Option<Arc<str>> {
+        match self.entry_here(layout)? {
+            Entry::Thread(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    // What `y` and `gx` reach from the row under the cursor. Inside a thread
+    // that is the comment the row belongs to, as in the diff.
+    fn entry_link(&self, layout: &Layout) -> Option<Link> {
+        let rows = layout.conversation.as_ref()?;
+        let row = self.navigation.conversation.index;
+
+        match rows.entry_at(row)? {
+            Entry::Description(_) => Some(Link::PullRequest),
+            Entry::Comment(id) => self
+                .review
+                .discussion
+                .iter()
+                .find(|comment| comment.id == *id)?
+                .reply_target
+                .clone()
+                .map(Link::Discussion),
+            Entry::Review(id) => self
+                .review
+                .reviews
+                .iter()
+                .find(|review| review.id == *id)?
+                .link_target
+                .clone()
+                .map(Link::Review),
+            Entry::Thread(id) => {
+                let index = rows.get(row)?.comment?;
+                self.thread(id)?
+                    .comments
+                    .get(index)?
+                    .reply_target
+                    .clone()
+                    .map(Link::Comment)
+            }
+        }
+    }
+
+    fn show_in_diff(&mut self, layout: &Layout) {
+        let Some(id) = self.thread_here(layout) else {
+            self.runtime.status = "no thread here".into();
+            return;
+        };
+        let Some(path) = self.thread(&id).map(|thread| thread.path.clone())
+        else {
+            return;
+        };
+        let Some(index) =
+            self.shown_files().iter().position(|file| file.path == path)
+        else {
+            self.runtime.status =
+                "this thread's file is not in the commits shown".into();
+            return;
+        };
+
+        let Some((row, card)) = self
+            .comment_stops(index, Threads::All)
+            .into_iter()
+            .find(|(_, card)| card.is_thread(&id))
+        else {
+            self.runtime.status = "this thread is not in the diff".into();
+            return;
+        };
+
+        // The diff is laid out at the files tab's width, not this one's.
+        self.navigation.tab = Tab::Files;
+        self.set_selected_file(index, false);
+        let layout = Layout::compute(layout.area(), self.view());
+        self.land_on(row, Some(card), &layout);
     }
 
     fn step_entry(&mut self, direction: isize, count: usize, layout: &Layout) {

@@ -279,6 +279,7 @@ pub fn reviews(discussions: &[WireDiscussion]) -> Vec<Review> {
                 body: String::new(),
                 submitted_at: note.created_at.clone(),
                 comments: 0,
+                link_target: Some(note.id.to_string().into()),
             })
         })
         .collect();

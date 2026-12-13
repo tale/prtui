@@ -3550,3 +3550,100 @@ fn the_conversation_tab_fetches_the_summary_its_sidebar_shows_once() {
     press(&mut app, "1gt");
     assert_eq!(fetches(&mut app), 0, "the first fetch is still on its way");
 }
+
+fn go_to_entry(app: &mut App, wanted: &prtui_tui::layout::conversation::Entry) {
+    press(app, "gg");
+    for _ in 0..page(app).entries().len() {
+        let at = app.view().conversation_cursor().index;
+        if page(app).entry_at(at) == Some(wanted) {
+            return;
+        }
+        press(app, "}");
+    }
+
+    panic!("{wanted:?} is not on the conversation tab");
+}
+
+#[test]
+fn links_from_the_conversation_tab_reach_each_kind_of_entry() {
+    use prtui_tui::layout::conversation::Entry;
+
+    let mut app = load();
+    press(&mut app, "1gt");
+    app.take_effects();
+
+    press(&mut app, "y");
+    assert_eq!(errand(&mut app), Errand::Copy(Link::PullRequest));
+
+    go_to_entry(&mut app, &Entry::Comment("IC_kwDOAAAAAM6XXXX1".into()));
+    press(&mut app, "y");
+    assert_eq!(
+        errand(&mut app),
+        Errand::Copy(Link::Discussion("2145678901".into()))
+    );
+
+    go_to_entry(&mut app, &Entry::Review("PRR_1".into()));
+    press(&mut app, "gx");
+    assert_eq!(
+        errand(&mut app),
+        Errand::Open(Link::Review("2015555".into()))
+    );
+
+    go_to_entry(&mut app, &Entry::Thread("PRRT_kwDODKw3uc48RxjH".into()));
+    press(&mut app, "y");
+    assert_eq!(
+        errand(&mut app),
+        Errand::Copy(Link::Comment("1583153998".into()))
+    );
+}
+
+#[test]
+fn a_thread_on_the_conversation_tab_opens_in_the_diff_and_resolves() {
+    use prtui_tui::layout::conversation::Entry;
+
+    let id = "PRRT_kwDODKw3uc48RxjH";
+    let mut app = load();
+    press(&mut app, "1gt");
+    go_to_entry(&mut app, &Entry::Thread(id.into()));
+    app.take_effects();
+
+    press(&mut app, "R");
+    assert!(matches!(
+        take_requests(&mut app).as_slice(),
+        [Request::Resolve { thread_id, is_resolved: true }] if &**thread_id == id
+    ));
+
+    let path = app
+        .view()
+        .pr_threads()
+        .find(|thread| &*thread.id == id)
+        .unwrap()
+        .path
+        .clone();
+    press(&mut app, "gd");
+    assert_eq!(app.view().tab(), Tab::Files);
+    assert_eq!(focused_thread(&app), Some(id));
+    assert_eq!(app.current_file().unwrap().path, path);
+}
+
+#[test]
+fn the_conversation_tab_ignores_the_commits_the_diff_is_narrowed_to() {
+    let mut app = load();
+    open_commits(&mut app);
+    press(&mut app, "5j");
+    act(&mut app, &Action::Activate);
+    let (generation, _, _) = requested_range(&mut app);
+    app.receive(AppMessage::Range {
+        generation,
+        outcome: Ok(vec![one_file("src/second.rs")]),
+    });
+
+    press(&mut app, "1gt");
+    press(&mut app, "}");
+    assert!(app.view().conversation_cursor().index > 0);
+    assert!(
+        !app.view().status.contains("read-only"),
+        "{}",
+        app.view().status
+    );
+}

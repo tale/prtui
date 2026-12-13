@@ -475,6 +475,11 @@ fn reviews(notes: &[Note]) -> Vec<Review> {
                 body: String::new(),
                 submitted_at: note.created_at.clone(),
                 comments: 0,
+                // A GraphQL id ends in the number a note's anchor uses.
+                link_target: note
+                    .id
+                    .rsplit_once('/')
+                    .map(|(_, number)| number.into()),
             })
         })
         .collect();

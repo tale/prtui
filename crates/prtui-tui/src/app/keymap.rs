@@ -56,6 +56,7 @@ const DEFAULT: &[(&str, &str, &str)] = &[
     ("n", "e", "edit-draft"),
     ("n", "d", "delete-draft"),
     ("n", "R", "toggle-resolved"),
+    ("n", "gd", "show-in-diff"),
     ("n", "x", "toggle-viewed"),
     ("n", "s", "submit"),
     ("n", "E", "expand-file"),
