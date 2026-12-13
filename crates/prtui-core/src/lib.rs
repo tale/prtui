@@ -200,6 +200,9 @@ pub struct Comment {
     /// A comment nobody but its author can see yet, because the review holding
     /// it has not been submitted.
     pub is_pending: bool,
+    /// Opaque provider identifier of the review the comment was submitted
+    /// with, for providers that group inline comments into reviews.
+    pub review: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone)]

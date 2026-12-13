@@ -249,6 +249,18 @@ impl App {
         for entry in rows.entries() {
             self.set_entry_open(entry, is_open);
         }
+        // Threads under a folded review are not on the page, yet they still
+        // follow the rest.
+        let threads: Vec<Arc<str>> = self
+            .review
+            .threads_by_path
+            .values()
+            .flatten()
+            .map(|thread| thread.id.clone())
+            .collect();
+        for id in threads {
+            self.navigation.folds.set(Card::Thread(id), is_open);
+        }
         if !is_open {
             let row = self.navigation.conversation.index;
             self.navigation.conversation.index =

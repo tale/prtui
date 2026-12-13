@@ -11,13 +11,16 @@ use prtui_core::{Comment, PullRequest, Review, ReviewThread, Verdict};
 use ratatui::style::{Color, Modifier};
 use ratatui::text::Span;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Columns left blank on each side of a card.
 pub const MARGIN: usize = 1;
+
+/// How far a review's threads sit in from the review.
+const NEST: usize = 2;
 
 /// What a run of rows on the tab belongs to, by provider id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +52,8 @@ pub struct Row {
     pub comment: Option<usize>,
     /// The `<details>` this row is the summary of, by comment id and index.
     pub details: Option<(Arc<str>, usize)>,
+    /// Columns the card sits in by, beyond the margin.
+    pub indent: usize,
 }
 
 #[derive(Debug, Default)]
@@ -221,6 +226,7 @@ fn fingerprint(view: &View<'_>) -> u64 {
             .hash(&mut hasher);
         (thread.is_file_level, thread.is_resolved, thread.is_outdated)
             .hash(&mut hasher);
+        review_of(thread).hash(&mut hasher);
         folds
             .is_open(&Card::Thread(thread.id.clone()), is_settled)
             .hash(&mut hasher);
@@ -241,16 +247,39 @@ pub fn build(view: &View<'_>) -> Rows {
         view,
         rows: Rows::default(),
         body_width: view.width.saturating_sub(2 * MARGIN + BORDER),
+        indent: 0,
+        nested: HashMap::new(),
     };
 
     builder.description();
+
+    // A thread hangs under the review that started it. One whose review is
+    // not listed, such as a draft, stands on its own.
+    let mut standalone = Vec::new();
+    for &thread in &view.threads {
+        match review_of(thread)
+            .filter(|id| view.reviews.iter().any(|review| &review.id == *id))
+        {
+            Some(id) => builder.nested.entry(id).or_default().push(thread),
+            None => standalone.push(thread),
+        }
+    }
+    for threads in builder.nested.values_mut() {
+        threads.sort_by(|a, b| {
+            (&a.path, a.line.or(a.original_line), &a.id).cmp(&(
+                &b.path,
+                b.line.or(b.original_line),
+                &b.id,
+            ))
+        });
+    }
 
     let mut items: Vec<Item<'_>> = view
         .discussion
         .iter()
         .map(Item::Comment)
         .chain(view.reviews.iter().map(Item::Review))
-        .chain(view.threads.iter().copied().map(Item::Thread))
+        .chain(standalone.into_iter().map(Item::Thread))
         .collect();
 
     // Newest first. Something not yet dated has not happened yet, so it is
@@ -275,10 +304,18 @@ pub fn build(view: &View<'_>) -> Rows {
     builder.rows
 }
 
+fn review_of(thread: &ReviewThread) -> Option<&Arc<str>> {
+    thread.comments.first()?.review.as_ref()
+}
+
 struct Builder<'a, 'b> {
     view: &'b View<'a>,
     rows: Rows,
     body_width: usize,
+    /// Rows pushed now sit in by this much.
+    indent: usize,
+    /// Each review's threads, by review id.
+    nested: HashMap<&'a Arc<str>, Vec<&'a ReviewThread>>,
 }
 
 impl Builder<'_, '_> {
@@ -344,7 +381,8 @@ impl Builder<'_, '_> {
         let theme = self.view.theme;
         let entry = Entry::Review(Arc::clone(&review.id));
         let has_body = !review.body.trim().is_empty();
-        let is_open = has_body && self.is_open(&entry);
+        let threads = self.nested.remove(&review.id).unwrap_or_default();
+        let is_open = (has_body || !threads.is_empty()) && self.is_open(&entry);
         let color = summary::verdict_color(review.verdict, theme);
 
         let verdict = match review.verdict {
@@ -356,16 +394,32 @@ impl Builder<'_, '_> {
             ),
         };
         let header = self.header(
-            if has_body { marker(is_open) } else { "  " },
+            if has_body || !threads.is_empty() {
+                marker(is_open)
+            } else {
+                "  "
+            },
             &review.author,
             vec![card_span(verdict, color, Modifier::BOLD, theme)],
             &review.submitted_at,
         );
         self.push_entry(entry, color, header, None);
 
-        if is_open {
+        if !is_open {
+            return;
+        }
+        if has_body {
             self.push_markdown(&review.id, &review.body, color);
         }
+
+        let width = self.body_width;
+        self.indent = NEST;
+        self.body_width = width.saturating_sub(NEST);
+        for thread in threads {
+            self.thread(thread);
+        }
+        self.indent = 0;
+        self.body_width = width;
     }
 
     fn thread(&mut self, thread: &ReviewThread) {
@@ -389,35 +443,51 @@ impl Builder<'_, '_> {
         } else {
             String::new()
         };
-        let first = thread.comments.first();
         let marker = format!("{} {}", state.marker(), marker(is_open));
-        let author =
-            first.map_or_else(String::new, |comment| comment.author.clone());
-        let at = first.map_or("", |comment| comment.created_at.as_str());
-
-        // The path gives way first: the rest says who, when, and whether it
-        // is still open.
-        let without_place = self.header(&marker, &author, Vec::new(), at);
-        let used = without_place.iter().map(Span::width).sum::<usize>()
-            + text_width("commented on ")
-            + text_width(&state_label);
-        let place = truncate(&place, self.body_width.saturating_sub(used));
-
-        let header = self.header(
-            &marker,
-            &author,
+        let header = if self.indent > 0 {
+            // The review above already says who and when.
+            let used = text_width(&marker) + text_width(&state_label);
+            let place = truncate(&place, self.body_width.saturating_sub(used));
             vec![
-                card_span(
-                    "commented on ",
-                    theme.muted,
-                    Modifier::empty(),
-                    theme,
-                ),
+                card_span(marker, theme.accent, Modifier::BOLD, theme),
                 card_span(place, theme.code, Modifier::empty(), theme),
                 card_span(state_label, theme.muted, Modifier::empty(), theme),
-            ],
-            at,
-        );
+            ]
+        } else {
+            let first = thread.comments.first();
+            let author = first
+                .map_or_else(String::new, |comment| comment.author.clone());
+            let at = first.map_or("", |comment| comment.created_at.as_str());
+
+            // The path gives way first: the rest says who, when, and whether
+            // it is still open.
+            let without_place = self.header(&marker, &author, Vec::new(), at);
+            let used = without_place.iter().map(Span::width).sum::<usize>()
+                + text_width("commented on ")
+                + text_width(&state_label);
+            let place = truncate(&place, self.body_width.saturating_sub(used));
+
+            self.header(
+                &marker,
+                &author,
+                vec![
+                    card_span(
+                        "commented on ",
+                        theme.muted,
+                        Modifier::empty(),
+                        theme,
+                    ),
+                    card_span(place, theme.code, Modifier::empty(), theme),
+                    card_span(
+                        state_label,
+                        theme.muted,
+                        Modifier::empty(),
+                        theme,
+                    ),
+                ],
+                at,
+            )
+        };
         self.push_entry(entry, color, header, Some(0));
 
         if !is_open {
@@ -482,6 +552,7 @@ impl Builder<'_, '_> {
                 entry: None,
                 comment: None,
                 details: None,
+                indent: 0,
             });
         }
 
@@ -507,6 +578,7 @@ impl Builder<'_, '_> {
             entry: Some(self.rows.entries.len() - 1),
             comment,
             details,
+            indent: self.indent,
         });
     }
 

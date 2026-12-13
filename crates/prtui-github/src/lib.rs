@@ -52,7 +52,7 @@ query($owner:String!, $repo:String!, $number:Int!) {
           line originalLine diffSide startLine startDiffSide
           comments(first:100) {
             pageInfo { hasNextPage endCursor }
-            nodes { id fullDatabaseId state author { login } body createdAt }
+            nodes { id fullDatabaseId state author { login } body createdAt pullRequestReview { id } }
           }
         }
       }
@@ -114,7 +114,7 @@ query($ids:[ID!]!) {
       line originalLine diffSide startLine startDiffSide
       comments(first:100) {
         pageInfo { hasNextPage endCursor }
-        nodes { id fullDatabaseId state author { login } body createdAt }
+        nodes { id fullDatabaseId state author { login } body createdAt pullRequestReview { id } }
       }
     }
   }
@@ -131,7 +131,7 @@ query($id:ID!, $after:String!) {
     ... on PullRequestReviewThread {
       comments(first:100, after:$after) {
         pageInfo { hasNextPage endCursor }
-        nodes { id fullDatabaseId state author { login } body createdAt }
+        nodes { id fullDatabaseId state author { login } body createdAt pullRequestReview { id } }
       }
     }
   }
@@ -840,7 +840,7 @@ fn parse_overview(val: &serde_json::Value) -> Result<PullRequestOverview> {
         summary,
         body: pr.body,
         discussion: pr.discussion.nodes.into_iter().map(Into::into).collect(),
-        reviews: wire::reviews(pr.reviews.nodes),
+        reviews: wire::reviews(pr.reviews.nodes, &[]),
     })
 }
 

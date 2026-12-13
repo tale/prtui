@@ -581,7 +581,7 @@ fn draw_conversation(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
             let is_focused = cursor.scroll + offset == cursor.index;
             match row.border {
                 Some(border) => thread_card_line(
-                    conversation::MARGIN,
+                    conversation::MARGIN + row.indent,
                     width,
                     row.spans.clone(),
                     Some(border),
