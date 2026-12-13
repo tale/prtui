@@ -1,7 +1,8 @@
 use super::action::{Action, Threads};
+use super::editor::CommentEditor;
 use super::effect::Effect;
 use super::link::{Errand, Link};
-use super::{App, Card, SummaryState, Tab};
+use super::{App, Card, Composer, Mode, SummaryState, Tab, Target};
 use crate::layout::Layout;
 use crate::layout::conversation::Entry;
 use std::sync::Arc;
@@ -90,6 +91,8 @@ impl App {
                 None => self.runtime.status = "no thread here".into(),
             },
             Action::ShowInDiff => self.show_in_diff(layout),
+            Action::StartComment => self.reply_here(layout),
+            Action::StartFileComment => self.compose(String::new(), layout),
             // Escape on the files tab drops whatever the diff holds, which is
             // out of sight from here.
             Action::Escape => {}
@@ -110,6 +113,58 @@ impl App {
             }
         }
         true
+    }
+
+    // A thread takes a reply. Anything else is answered with a new comment
+    // that quotes it, the way GitHub's quote reply does.
+    fn reply_here(&mut self, layout: &Layout) {
+        let body = match self.entry_here(layout) {
+            Some(Entry::Thread(id)) => {
+                let id = id.clone();
+                if self.open_reply(&id) {
+                    self.follow_composer(layout);
+                }
+                return;
+            }
+            Some(Entry::Description(_)) => {
+                self.review.pr.as_ref().map(|pr| pr.body.as_str())
+            }
+            Some(Entry::Comment(id)) => self
+                .review
+                .discussion
+                .iter()
+                .find(|comment| comment.id == *id)
+                .map(|comment| comment.body.as_str()),
+            Some(Entry::Review(id)) => self
+                .review
+                .reviews
+                .iter()
+                .find(|review| review.id == *id)
+                .map(|review| review.body.as_str()),
+            None => None,
+        };
+
+        let quote = body.map(quote).unwrap_or_default();
+        self.compose(quote, layout);
+    }
+
+    fn compose(&mut self, text: String, layout: &Layout) {
+        let mut editor = CommentEditor::default();
+        editor.set_text(text);
+        self.prompts.composer =
+            Some(Composer::new(editor, Target::Conversation, Arc::from("")));
+        self.navigation.mode = Mode::Insert;
+        self.follow_composer(layout);
+    }
+
+    // The composer docks under the tab and takes rows from it, so the cursor
+    // is kept within what is left.
+    fn follow_composer(&mut self, layout: &Layout) {
+        self.navigation.conversation.jump(
+            self.navigation.conversation.index,
+            layout.conversation_len(),
+            layout.viewport_once_docked(),
+        );
     }
 
     fn entry_here<'a>(&self, layout: &'a Layout) -> Option<&'a Entry> {
@@ -311,4 +366,21 @@ impl App {
             }
         }
     }
+}
+
+// Blank lines stay inside the quote so it reads as one block.
+fn quote(body: &str) -> String {
+    let mut quoted = String::new();
+    for line in body.trim().lines() {
+        quoted.push('>');
+        if !line.is_empty() {
+            quoted.push(' ');
+            quoted.push_str(line);
+        }
+        quoted.push('\n');
+    }
+    if !quoted.is_empty() {
+        quoted.push('\n');
+    }
+    quoted
 }

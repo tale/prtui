@@ -1654,6 +1654,26 @@ async fn reply(
     .context("reply panicked")?
 }
 
+async fn add_comment(repo: &Repo, number: u32, body: String) -> Result<()> {
+    let token = write_token(repo).await?;
+    let url = rest_url(
+        repo,
+        &format!(
+            "/repos/{}/{}/issues/{number}/comments",
+            repo.namespace, repo.name
+        ),
+    );
+    let payload = serde_json::json!({ "body": body });
+
+    tokio::task::spawn_blocking(move || {
+        let mut response =
+            post(&url, Some(token.as_ref()), &payload, Retry::Refusals)?;
+        check(&mut response, "posting comment")
+    })
+    .await
+    .context("comment panicked")?
+}
+
 async fn set_resolved(
     repo: &Repo,
     thread_id: Arc<str>,
@@ -2339,6 +2359,15 @@ impl Provider for GitHub {
         body: String,
     ) -> Result<()> {
         submit_review(repo, parent, event, body).await
+    }
+
+    async fn add_comment(
+        self,
+        repo: &Repo,
+        number: u32,
+        body: String,
+    ) -> Result<()> {
+        add_comment(repo, number, body).await
     }
 
     async fn reply(

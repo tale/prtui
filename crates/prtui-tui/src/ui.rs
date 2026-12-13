@@ -1164,6 +1164,7 @@ fn draw_composer(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
     let name = composer.path.rsplit('/').next().unwrap_or(&composer.path);
     let title = match &composer.target {
         Target::Reply { .. } => format!(" reply · {name} "),
+        Target::Conversation => " comment ".to_owned(),
         Target::File { replacing } => {
             let verb = if replacing.is_some() {
                 "edit file note"
@@ -1684,8 +1685,9 @@ fn draw_bottom_bar(
         (Mode::Normal, _) if app.tab() == Tab::Conversation => &[
             ("j/k", "move"),
             ("}", "next entry"),
+            ("c", "reply"),
+            ("C", "comment"),
             ("↵", "fold"),
-            ("⇧⇥", "tab"),
             ("q", exit_label),
         ],
         (Mode::Normal, _) if app.local_root().is_some() => &[

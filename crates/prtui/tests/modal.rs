@@ -9,7 +9,7 @@ use prtui_tui::app::link::{Errand, Link};
 use prtui_tui::app::mode::Mode;
 use prtui_tui::app::review::{Failure, Request, ReviewEvent, Sent};
 use prtui_tui::app::search::Match;
-use prtui_tui::app::{App, Card, Pane, Tab};
+use prtui_tui::app::{App, Card, Pane, Tab, Target};
 use prtui_tui::layout::Layout;
 use prtui_tui::renderer::{Schemes, Theme};
 use ratatui::layout::Rect;
@@ -3698,5 +3698,76 @@ fn the_conversation_tab_ignores_the_commits_the_diff_is_narrowed_to() {
         !app.view().status.contains("read-only"),
         "{}",
         app.view().status
+    );
+}
+
+#[test]
+fn a_new_comment_on_the_conversation_tab_goes_to_the_pull_request() {
+    let mut app = load();
+    press(&mut app, "1gt");
+    app.take_effects();
+
+    press(&mut app, "C");
+    assert_eq!(app.view().mode, Mode::Insert);
+    assert!(matches!(
+        app.view().composer.map(|composer| &composer.target),
+        Some(Target::Conversation)
+    ));
+    replace_prompt(&mut app, "ship it");
+    act(&mut app, &Action::CommitComment);
+
+    assert_eq!(
+        take_requests(&mut app),
+        vec![Request::Comment {
+            body: "ship it".into()
+        }]
+    );
+    assert_eq!(app.view().tab(), Tab::Conversation);
+    app.finish(Ok(Sent::Comment));
+    assert_eq!(app.view().status, "comment posted");
+}
+
+#[test]
+fn c_on_the_conversation_tab_quotes_an_entry_and_replies_to_a_thread() {
+    use prtui_tui::layout::conversation::Entry;
+
+    let mut app = load();
+    press(&mut app, "1gt");
+    app.take_effects();
+
+    go_to_entry(&mut app, &Entry::Comment("IC_kwDOAAAAAM6XXXX1".into()));
+    press(&mut app, "c");
+    assert_eq!(
+        app.view().composer.map(|composer| composer.editor.text()),
+        Some(
+            "> Held off on tests here because `IsAuthCheckEnabled` has none \
+             to\n> extend yet. Worth a follow-up.\n\n"
+                .to_owned()
+        )
+    );
+
+    // Saving the quote alone would post nothing of the reader's own.
+    act(&mut app, &Action::CommitComment);
+    assert!(take_requests(&mut app).is_empty());
+    assert_eq!(app.view().status, "empty comment discarded");
+
+    let id = "PRRT_kwDODKw3uc48RxjH";
+    go_to_entry(&mut app, &Entry::Thread(id.into()));
+    press(&mut app, "c");
+    replace_prompt(&mut app, "agreed");
+    act(&mut app, &Action::CommitComment);
+
+    let thread = app
+        .view()
+        .pr_threads()
+        .find(|thread| &*thread.id == id)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        take_requests(&mut app),
+        vec![Request::Reply {
+            in_reply_to: thread.reply_target().unwrap(),
+            body: "agreed".into(),
+        }]
     );
 }

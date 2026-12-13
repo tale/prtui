@@ -160,6 +160,15 @@ pub trait Provider: Copy + Send + 'static {
         body: String,
     ) -> impl Future<Output = Result<()>> + Send;
 
+    /// Adds a comment to the pull request's own conversation, outside any
+    /// review.
+    fn add_comment(
+        self,
+        repo: &Repo,
+        number: u32,
+        body: String,
+    ) -> impl Future<Output = Result<()>> + Send;
+
     /// Adds a reply beneath an existing review conversation.
     fn reply(
         self,

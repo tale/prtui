@@ -273,6 +273,11 @@ fn spawn_request<P: Provider>(
                 .await
                 .map(|()| Sent::Reply)
                 .map_err(|err| Failure::Other(err.to_string())),
+            Request::Comment { body } => provider
+                .add_comment(&repo, number, body)
+                .await
+                .map(|()| Sent::Comment)
+                .map_err(|err| Failure::Other(err.to_string())),
             Request::Resolve {
                 thread_id,
                 is_resolved,
