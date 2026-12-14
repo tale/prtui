@@ -2,9 +2,9 @@
 
 use anyhow::{Context, Result, bail};
 use prtui_core::{
-    Anchor, ChangedFile, Check, CheckState, Comment, Commit, CommitLog,
-    LineKind, PullRequest, Review, ReviewEvent, ReviewThread, Reviewer, Side,
-    Verdict, parse_hunk_header, parse_patch,
+    Anchor, ChangedFile, Check, CheckState, Comment, Commit, CommitLog, Event,
+    EventKind, LineKind, PullRequest, PushedCommit, Review, ReviewEvent,
+    ReviewThread, Reviewer, Side, Verdict, parse_hunk_header, parse_patch,
 };
 use serde::Deserialize;
 use std::fmt::Write;
@@ -287,6 +287,182 @@ pub fn reviews(discussions: &[WireDiscussion]) -> Vec<Review> {
 
     reviews.sort_by(|a, b| a.submitted_at.cmp(&b.submitted_at));
     reviews
+}
+
+/// A merge request's state changing: closed, reopened, merged.
+#[derive(Debug, Deserialize)]
+pub struct WireStateEvent {
+    pub id: u64,
+    pub user: Option<WireUser>,
+    pub created_at: String,
+    pub state: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WireLabelEvent {
+    pub id: u64,
+    pub user: Option<WireUser>,
+    pub created_at: String,
+    /// Gone when the label has since been deleted.
+    pub label: Option<WireLabel>,
+    pub action: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WireLabel {
+    pub name: String,
+}
+
+/// Pushes, drafts, review requests and renames are system notes. State and
+/// label changes are kept apart from the notes, as resource events.
+pub fn events(
+    discussions: &[WireDiscussion],
+    states: Vec<WireStateEvent>,
+    labels: Vec<WireLabelEvent>,
+) -> Vec<Event> {
+    let actor = |user: Option<&WireUser>| {
+        user.map(WireUser::display).unwrap_or_default()
+    };
+
+    let notes = discussions
+        .iter()
+        .flat_map(|discussion| &discussion.notes)
+        .filter(|note| note.system)
+        .filter_map(|note| {
+            Some(Event {
+                id: note.id.to_string().into(),
+                actor: note.author.display(),
+                created_at: note.created_at.clone(),
+                kind: note_event(&note.body)?,
+            })
+        });
+
+    let states = states.into_iter().filter_map(|event| {
+        let text = match event.state.as_str() {
+            "merged" => "merged this",
+            "closed" => "closed this",
+            "reopened" => "reopened this",
+            _ => return None,
+        };
+        Some(Event {
+            id: format!("state-{}", event.id).into(),
+            actor: actor(event.user.as_ref()),
+            created_at: event.created_at,
+            kind: EventKind::Other(text.to_owned()),
+        })
+    });
+
+    let labels = labels.into_iter().filter_map(|event| {
+        let name = event.label?.name;
+        let text = match event.action.as_str() {
+            "add" => format!("added the {name} label"),
+            "remove" => format!("removed the {name} label"),
+            _ => return None,
+        };
+        Some(Event {
+            id: format!("label-{}", event.id).into(),
+            actor: actor(event.user.as_ref()),
+            created_at: event.created_at,
+            kind: EventKind::Other(text),
+        })
+    });
+
+    let mut events: Vec<Event> = notes.chain(states).chain(labels).collect();
+    events.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    events
+}
+
+/// GitLab only words its system notes, so they are told apart by their text.
+/// Anything not matched here, like a mention or an edited description, is
+/// left off the conversation.
+fn note_event(body: &str) -> Option<EventKind> {
+    let first = body.lines().next().unwrap_or_default();
+
+    if let Some(count) = first
+        .strip_prefix("added ")
+        .and_then(|rest| {
+            rest.strip_suffix(" commits")
+                .or_else(|| rest.strip_suffix(" commit"))
+        })
+        .and_then(|count| count.parse().ok())
+    {
+        return Some(EventKind::Commits {
+            count,
+            commits: pushed_commits(body),
+        });
+    }
+
+    let text = if first.starts_with("marked this merge request as **draft**") {
+        "marked this as a draft".to_owned()
+    } else if first == "marked this merge request as **ready**" {
+        "marked this ready for review".to_owned()
+    } else if first.starts_with("requested review from ")
+        || first.starts_with("removed review request for ")
+        || first.starts_with("changed target branch from ")
+    {
+        plain(first)
+    } else if first.starts_with("<p>changed title from ")
+        || first.starts_with("changed title from ")
+    {
+        // Older versions mark what changed as {-gone-} and {+new+}.
+        ["{-", "-}", "{+", "+}"]
+            .iter()
+            .fold(plain(first), |text, marker| text.replace(marker, ""))
+    } else {
+        return None;
+    };
+
+    Some(EventKind::Other(text))
+}
+
+/// Each `<li>` names a commit, or a run of them GitLab sums up in one line,
+/// as `<sha> - <title>`.
+fn pushed_commits(body: &str) -> Vec<PushedCommit> {
+    body.split("<li>")
+        .skip(1)
+        .filter_map(|item| {
+            let item = item.split("</li>").next()?;
+            let (oid, title) = item.split_once(" - ")?;
+
+            // Each sha is cut to eight characters, in a range as well.
+            let mut short = String::new();
+            let mut run = 0;
+            for c in oid.chars() {
+                run = if c == '.' { 0 } else { run + 1 };
+                if run <= 8 {
+                    short.push(c);
+                }
+            }
+
+            Some(PushedCommit {
+                oid: short,
+                title: plain(title),
+            })
+        })
+        .collect()
+}
+
+/// A note's text without the markup GitLab writes into system notes.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut is_in_tag = false;
+    for c in text.chars() {
+        match c {
+            '<' => is_in_tag = true,
+            '>' if is_in_tag => is_in_tag = false,
+            _ if !is_in_tag => out.push(c),
+            _ => {}
+        }
+    }
+
+    out.replace("**", "")
+        .replace('`', "")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&amp;", "&")
 }
 
 pub fn split_discussions(
@@ -968,5 +1144,87 @@ mod tests {
         assert_eq!(log.last_reviewed.as_deref(), Some("v2"));
         assert_eq!(&*log.commits[0].oid, "a");
         assert_eq!(log.commits[1].parent.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn system_notes_and_resource_events_become_events() {
+        let sha = |c: char| c.to_string().repeat(40);
+        let pushed = format!(
+            "added 12 commits\n\n<ul><li>{}...{} - 2 earlier commits</li>\
+             <li>{} - Fix &lt;T&gt; &amp; tidy</li></ul>\n\n\
+             [Compare with previous version](/root/x/-/merge_requests/1/diffs)",
+            sha('a'),
+            sha('b'),
+            sha('c'),
+        );
+        let note = |id: u64, at: &str, body: &str| {
+            serde_json::json!({
+                "id": id, "body": body, "created_at": at, "system": true,
+                "author": { "name": "Root", "username": "root" },
+            })
+        };
+        let discussions: Vec<WireDiscussion> =
+            serde_json::from_value(serde_json::json!([
+                { "id": "d1", "notes": [note(1, "2026-09-01T00:00:00.000Z", &pushed)] },
+                { "id": "d2", "notes": [note(2, "2026-09-02T00:00:00.000Z", "marked this merge request as **draft**")] },
+                { "id": "d3", "notes": [note(3, "2026-09-03T00:00:00.000Z",
+                    "<p>changed title from <code class=\"idiff\">Old <span class=\"idiff left right deletion\">name</span></code> to <code class=\"idiff\">Old <span class=\"idiff left right addition\">title</span></code></p>")] },
+                { "id": "d4", "notes": [note(4, "2026-09-04T00:00:00.000Z", "requested review from @bob")] },
+                { "id": "d5", "notes": [note(5, "2026-09-05T00:00:00.000Z", "approved this merge request")] },
+                { "id": "d6", "notes": [note(6, "2026-09-06T00:00:00.000Z", "mentioned in issue #4")] },
+            ]))
+            .unwrap();
+        let states: Vec<WireStateEvent> =
+            serde_json::from_value(serde_json::json!([
+                { "id": 7, "user": { "name": "Root", "username": "root" },
+                  "created_at": "2026-09-08T00:00:00.000Z", "state": "merged" },
+            ]))
+            .unwrap();
+        let labels: Vec<WireLabelEvent> =
+            serde_json::from_value(serde_json::json!([
+                { "id": 7, "user": null, "created_at": "2026-09-07T00:00:00.000Z",
+                  "label": { "name": "bug" }, "action": "add" },
+                { "id": 8, "user": null, "created_at": "2026-09-07T00:00:00.000Z",
+                  "label": null, "action": "remove" },
+            ]))
+            .unwrap();
+
+        let events = events(&discussions, states, labels);
+        let ids: Vec<&str> = events.iter().map(|event| &*event.id).collect();
+        let texts: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::Other(text) => Some(text.as_str()),
+                EventKind::Commits { .. } => None,
+            })
+            .collect();
+
+        assert_eq!(ids, ["1", "2", "3", "4", "label-7", "state-7"]);
+        assert_eq!(
+            events[0].kind,
+            EventKind::Commits {
+                count: 12,
+                commits: vec![
+                    PushedCommit {
+                        oid: "aaaaaaaa...bbbbbbbb".to_owned(),
+                        title: "2 earlier commits".to_owned(),
+                    },
+                    PushedCommit {
+                        oid: "cccccccc".to_owned(),
+                        title: "Fix <T> & tidy".to_owned(),
+                    },
+                ],
+            }
+        );
+        assert_eq!(
+            texts,
+            [
+                "marked this as a draft",
+                "changed title from Old name to Old title",
+                "requested review from @bob",
+                "added the bug label",
+                "merged this",
+            ]
+        );
     }
 }

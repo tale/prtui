@@ -5,9 +5,9 @@
 
 use anyhow::{Context, Result};
 use prtui_core::{
-    AddedThread, ChangedFile, Comment, Commit, CommitLog, DiffLine, Meta,
-    NewThread, Parent, PullRequest, Review, ReviewEvent, ReviewThread, Side,
-    Verdict, parse_patch,
+    AddedThread, ChangedFile, Comment, Commit, CommitLog, DiffLine, Event,
+    EventKind, Meta, NewThread, Parent, PullRequest, PushedCommit, Review,
+    ReviewEvent, ReviewThread, Side, Verdict, parse_patch,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -180,6 +180,253 @@ struct WirePullRequest {
     review_threads: Nodes<WireThread>,
     discussion: Nodes<WireDiscussionComment>,
     reviews: Nodes<WirePastReview>,
+    timeline: Nodes<WireEvent>,
+}
+
+/// One timeline item, of the kinds the query asks for.
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum WireEvent {
+    PullRequestCommit {
+        id: String,
+        commit: WirePushedCommit,
+    },
+    HeadRefForcePushedEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        #[serde(rename = "beforeCommit")]
+        before: Option<WireShortOid>,
+        #[serde(rename = "afterCommit")]
+        after: Option<WireShortOid>,
+    },
+    LabeledEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        label: WireLabel,
+    },
+    UnlabeledEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        label: WireLabel,
+    },
+    ReviewRequestedEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        #[serde(rename = "requestedReviewer")]
+        reviewer: Option<WireEventReviewer>,
+    },
+    ReviewRequestRemovedEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        #[serde(rename = "requestedReviewer")]
+        reviewer: Option<WireEventReviewer>,
+    },
+    RenamedTitleEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        #[serde(rename = "previousTitle")]
+        previous: String,
+        #[serde(rename = "currentTitle")]
+        current: String,
+    },
+    BaseRefChangedEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        #[serde(rename = "previousRefName")]
+        previous: String,
+        #[serde(rename = "currentRefName")]
+        current: String,
+    },
+    ReadyForReviewEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+    },
+    ConvertToDraftEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+    },
+    MergedEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+        #[serde(rename = "mergeRefName")]
+        into: String,
+        commit: Option<WireShortOid>,
+    },
+    ClosedEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+    },
+    ReopenedEvent {
+        #[serde(flatten)]
+        common: WireEventCommon,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireEventCommon {
+    id: String,
+    created_at: String,
+    actor: Option<Author>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WirePushedCommit {
+    abbreviated_oid: String,
+    message_headline: String,
+    committed_date: String,
+    author: Option<WireGitActor>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireShortOid {
+    abbreviated_oid: String,
+}
+
+#[derive(Deserialize)]
+struct WireLabel {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum WireEventReviewer {
+    User {
+        login: String,
+    },
+    Bot {
+        login: String,
+    },
+    Mannequin {
+        login: String,
+    },
+    Team {
+        #[serde(rename = "combinedSlug")]
+        combined_slug: String,
+    },
+}
+
+impl WireEventReviewer {
+    fn name(self) -> String {
+        match self {
+            Self::User { login }
+            | Self::Bot { login }
+            | Self::Mannequin { login } => format!("@{login}"),
+            Self::Team { combined_slug } => format!("@{combined_slug}"),
+        }
+    }
+}
+
+impl From<WireEvent> for Event {
+    fn from(event: WireEvent) -> Self {
+        let (common, text) = match event {
+            WireEvent::PullRequestCommit { id, commit } => {
+                return Self {
+                    id: id.into(),
+                    actor: WireGitActor::display(commit.author),
+                    created_at: commit.committed_date,
+                    kind: EventKind::Commits {
+                        count: 1,
+                        commits: vec![PushedCommit {
+                            oid: commit.abbreviated_oid,
+                            title: commit.message_headline,
+                        }],
+                    },
+                };
+            }
+            WireEvent::HeadRefForcePushedEvent {
+                common,
+                before,
+                after,
+            } => {
+                let text = match (before, after) {
+                    (Some(before), Some(after)) => format!(
+                        "force-pushed from {} to {}",
+                        before.abbreviated_oid, after.abbreviated_oid
+                    ),
+                    _ => "force-pushed the branch".to_owned(),
+                };
+                (common, text)
+            }
+            WireEvent::LabeledEvent { common, label } => {
+                (common, format!("added the {} label", label.name))
+            }
+            WireEvent::UnlabeledEvent { common, label } => {
+                (common, format!("removed the {} label", label.name))
+            }
+            // A team the viewer cannot see comes back as no one.
+            WireEvent::ReviewRequestedEvent { common, reviewer } => {
+                let text = match reviewer {
+                    Some(reviewer) => {
+                        format!("requested a review from {}", reviewer.name())
+                    }
+                    None => "requested a review".to_owned(),
+                };
+                (common, text)
+            }
+            WireEvent::ReviewRequestRemovedEvent { common, reviewer } => {
+                let text = match reviewer {
+                    Some(reviewer) => format!(
+                        "removed the review request for {}",
+                        reviewer.name()
+                    ),
+                    None => "removed a review request".to_owned(),
+                };
+                (common, text)
+            }
+            WireEvent::RenamedTitleEvent {
+                common,
+                previous,
+                current,
+            } => (
+                common,
+                format!("changed the title from {previous} to {current}"),
+            ),
+            WireEvent::BaseRefChangedEvent {
+                common,
+                previous,
+                current,
+            } => (
+                common,
+                format!("changed the base branch from {previous} to {current}"),
+            ),
+            WireEvent::ReadyForReviewEvent { common } => {
+                (common, "marked this ready for review".to_owned())
+            }
+            WireEvent::ConvertToDraftEvent { common } => {
+                (common, "marked this as a draft".to_owned())
+            }
+            WireEvent::MergedEvent {
+                common,
+                into,
+                commit,
+            } => {
+                let text = match commit {
+                    Some(commit) => format!(
+                        "merged commit {} into {into}",
+                        commit.abbreviated_oid
+                    ),
+                    None => format!("merged this into {into}"),
+                };
+                (common, text)
+            }
+            WireEvent::ClosedEvent { common } => {
+                (common, "closed this".to_owned())
+            }
+            WireEvent::ReopenedEvent { common } => {
+                (common, "reopened this".to_owned())
+            }
+        };
+
+        Self {
+            id: common.id.into(),
+            actor: Author::login(common.actor),
+            created_at: common.created_at,
+            kind: EventKind::Other(text),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -429,7 +676,26 @@ fn into_meta(response: Response) -> Result<Meta> {
         },
         threads,
         discussion: pr.discussion.nodes.into_iter().map(Into::into).collect(),
+        events: events(pr.timeline.nodes),
     })
+}
+
+fn events(nodes: Vec<WireEvent>) -> Vec<Event> {
+    // GitHub closes a pull request as it merges it and files both. The merge
+    // already says it, and nothing can close a merged pull request again.
+    let mut has_merged = false;
+    nodes
+        .into_iter()
+        .filter(|node| match node {
+            WireEvent::MergedEvent { .. } => {
+                has_merged = true;
+                true
+            }
+            WireEvent::ClosedEvent { .. } => !has_merged,
+            _ => true,
+        })
+        .map(Into::into)
+        .collect()
 }
 
 pub fn meta(value: Value) -> Result<Meta> {
@@ -488,6 +754,15 @@ struct WireGitActor {
     user: Option<Author>,
 }
 
+impl WireGitActor {
+    /// An author with no GitHub account is credited by the name in the commit.
+    fn display(actor: Option<Self>) -> String {
+        actor
+            .and_then(|actor| actor.user.map(|user| user.login).or(actor.name))
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Deserialize)]
 struct WireOid {
     oid: String,
@@ -502,10 +777,6 @@ struct WireSubmittedReview {
 
 impl From<WireCommit> for Commit {
     fn from(commit: WireCommit) -> Self {
-        let author = commit
-            .author
-            .and_then(|actor| actor.user.map(|user| user.login).or(actor.name));
-
         Self {
             oid: commit.oid.into(),
             parent: commit
@@ -515,7 +786,7 @@ impl From<WireCommit> for Commit {
                 .next()
                 .map(|parent| parent.oid.into()),
             title: commit.message_headline,
-            author: author.unwrap_or_default(),
+            author: WireGitActor::display(commit.author),
             authored_at: commit.authored_date,
         }
     }
@@ -703,7 +974,85 @@ mod tests {
             "reviewThreads": { "nodes": threads },
             "discussion": { "nodes": [] },
             "reviews": { "nodes": [] },
+            "timeline": { "nodes": [] },
         })
+    }
+
+    #[test]
+    fn timeline_items_become_events_without_the_close_a_merge_files() {
+        let at = |kind: &str, id: &str, extra: Value| {
+            let mut node = json!({
+                "__typename": kind, "id": id,
+                "createdAt": "2024-04-29T16:15:49Z",
+                "actor": { "login": "bob" },
+            });
+            node.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            node
+        };
+        let mut pr = pull_request(&json!([]));
+        pr["timeline"] = json!({ "nodes": [
+            {
+                "__typename": "PullRequestCommit", "id": "PURC_1",
+                "commit": {
+                    "abbreviatedOid": "2d91040", "messageHeadline": "first",
+                    "committedDate": "2024-04-25T13:28:49Z",
+                    "author": { "name": "Alice Example", "user": null },
+                },
+            },
+            at("ReviewRequestedEvent", "RRE_1", json!({
+                "requestedReviewer": { "__typename": "Team", "combinedSlug": "cli/maintainers" },
+            })),
+            at("LabeledEvent", "LE_1", json!({ "label": { "name": "bug" } })),
+            at("HeadRefForcePushedEvent", "HRFP_1", json!({
+                "beforeCommit": { "abbreviatedOid": "aaa1111" },
+                "afterCommit": { "abbreviatedOid": "bbb2222" },
+            })),
+            at("ClosedEvent", "CE_1", json!({})),
+            at("ReopenedEvent", "REE_1", json!({})),
+            at("MergedEvent", "ME_1", json!({
+                "mergeRefName": "trunk", "commit": { "abbreviatedOid": "ccc3333" },
+            })),
+            at("ClosedEvent", "CE_2", json!({ "actor": null })),
+        ] });
+
+        let events = meta(response(&pr)).unwrap().events;
+        let shown: Vec<(&str, &str, String)> = events
+            .iter()
+            .map(|event| {
+                let what = match &event.kind {
+                    EventKind::Commits { count, commits } => format!(
+                        "{count}: {} {}",
+                        commits[0].oid, commits[0].title
+                    ),
+                    EventKind::Other(text) => text.clone(),
+                };
+                (&*event.id, event.actor.as_str(), what)
+            })
+            .collect();
+
+        assert_eq!(
+            shown,
+            [
+                ("PURC_1", "Alice Example", "1: 2d91040 first".to_owned()),
+                (
+                    "RRE_1",
+                    "bob",
+                    "requested a review from @cli/maintainers".to_owned()
+                ),
+                ("LE_1", "bob", "added the bug label".to_owned()),
+                (
+                    "HRFP_1",
+                    "bob",
+                    "force-pushed from aaa1111 to bbb2222".to_owned()
+                ),
+                ("CE_1", "bob", "closed this".to_owned()),
+                ("REE_1", "bob", "reopened this".to_owned()),
+                ("ME_1", "bob", "merged commit ccc3333 into trunk".to_owned()),
+            ]
+        );
+        assert_eq!(events[0].created_at, "2024-04-25T13:28:49Z");
     }
 
     #[test]

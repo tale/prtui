@@ -247,6 +247,7 @@ mod tests {
             threads: Vec::new(),
             discussion: Vec::new(),
             reviews: Vec::new(),
+            events: Vec::new(),
             pending_review: None,
             viewed: HashSet::new(),
         }

@@ -110,6 +110,7 @@ fn replace_threads(app: &mut App, mut threads: Vec<prtui_core::ReviewThread>) {
     let view = app.view();
     let pr = view.pr.cloned().unwrap_or_default();
     let discussion = view.discussion.to_vec();
+    let events = view.events().to_vec();
     let viewed = view
         .files
         .iter()
@@ -125,6 +126,7 @@ fn replace_threads(app: &mut App, mut threads: Vec<prtui_core::ReviewThread>) {
         threads,
         discussion,
         reviews: Vec::new(),
+        events,
         pending_review: None,
         viewed,
     });

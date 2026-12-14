@@ -197,6 +197,128 @@
               "viewerViewedState": "UNVIEWED"
             }
           ]
+        },
+        "timeline": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": [
+            {
+              "__typename": "PullRequestCommit",
+              "id": "PURC_lADODKw3uc5tufty2gAoMmQ5MTA0MDZjNjkwYWYwY2UyYWQzOWY3OWY5NDhhNzEzMzIxYzJiMQ",
+              "commit": {
+                "abbreviatedOid": "2d91040",
+                "messageHeadline": "proof of concept for flag-level disable auth check",
+                "committedDate": "2024-04-25T13:28:49Z",
+                "author": {
+                  "name": "Andy Feller",
+                  "user": {
+                    "login": "andyfeller"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "PullRequestCommit",
+              "id": "PURC_lADODKw3uc5tufty2gAoOGUzYWZlNTVkZjAzNzQ5MzQzZDM3NzFjODA0MTA2ZGMyYTQ3NmYyYQ",
+              "commit": {
+                "abbreviatedOid": "8e3afe5",
+                "messageHeadline": "Test cmdutil.IsAuthCheckEnabled cases",
+                "committedDate": "2024-04-29T14:02:01Z",
+                "author": {
+                  "name": "Andy Feller",
+                  "user": {
+                    "login": "andyfeller"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "ReadyForReviewEvent",
+              "id": "RFRE_lADODKw3uc6G69inzwAAAALxoLYe",
+              "createdAt": "2024-04-29T14:03:20Z",
+              "actor": {
+                "login": "andyfeller"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "id": "RRE_lADODKw3uc6G69inzwAAAALxoLcM",
+              "createdAt": "2024-04-29T14:03:20Z",
+              "actor": {
+                "login": "andyfeller"
+              },
+              "requestedReviewer": null
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "id": "RRE_lADODKw3uc6G69inzwAAAALxoLdg",
+              "createdAt": "2024-04-29T14:03:21Z",
+              "actor": {
+                "login": "andyfeller"
+              },
+              "requestedReviewer": null
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "id": "RRE_lADODKw3uc6G69inzwAAAALxoLjp",
+              "createdAt": "2024-04-29T14:03:22Z",
+              "actor": {
+                "login": "andyfeller"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "williammartin"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "id": "LE_lADODKw3uc6G69inzwAAAALxoMIW",
+              "createdAt": "2024-04-29T14:03:31Z",
+              "actor": {
+                "login": "cliAutomation"
+              },
+              "label": {
+                "name": "external"
+              }
+            },
+            {
+              "__typename": "PullRequestCommit",
+              "id": "PURC_lADODKw3uc5tufty2gAoY2MzNmQzMmEyMTJhMmI4YjY2MTFmYjczNTQ5ZmU2ZDA0ZmI2ZWMzOA",
+              "commit": {
+                "abbreviatedOid": "cc36d32",
+                "messageHeadline": "Test `gh at verify -b` does not require auth",
+                "committedDate": "2024-04-29T16:02:41Z",
+                "author": {
+                  "name": "Andy Feller",
+                  "user": {
+                    "login": "andyfeller"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "MergedEvent",
+              "id": "ME_lADODKw3uc6G69inzwAAAALxvwd6",
+              "createdAt": "2024-04-29T16:15:49Z",
+              "actor": {
+                "login": "andyfeller"
+              },
+              "mergeRefName": "trunk",
+              "commit": {
+                "abbreviatedOid": "68dfd87"
+              }
+            },
+            {
+              "__typename": "ClosedEvent",
+              "id": "CE_lADODKw3uc6G69inzwAAAALxvweb",
+              "createdAt": "2024-04-29T16:15:50Z",
+              "actor": {
+                "login": "andyfeller"
+              }
+            }
+          ]
         }
       }
     }

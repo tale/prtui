@@ -7,8 +7,10 @@ use crate::renderer::Theme;
 use crate::renderer::markdown::{self, Block as MarkdownBlock};
 use crate::summary;
 use crate::text::measure::{text_width, truncate};
-use prtui_core::{Comment, PullRequest, Review, ReviewThread, Verdict};
-use ratatui::style::{Color, Modifier};
+use prtui_core::{
+    Comment, Event, EventKind, PullRequest, Review, ReviewThread, Verdict,
+};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -29,6 +31,8 @@ pub enum Entry {
     Comment(Arc<str>),
     Review(Arc<str>),
     Thread(Arc<str>),
+    /// Named by the newest of the events it stands for.
+    Event(Arc<str>),
 }
 
 impl Entry {
@@ -37,7 +41,8 @@ impl Entry {
             Self::Description(id)
             | Self::Comment(id)
             | Self::Review(id)
-            | Self::Thread(id) => id,
+            | Self::Thread(id)
+            | Self::Event(id) => id,
         }
     }
 }
@@ -45,7 +50,8 @@ impl Entry {
 #[derive(Debug, Clone)]
 pub struct Row {
     pub spans: Vec<Span<'static>>,
-    /// The card's border. A row without one is the gap between two cards.
+    /// The card's border. A row without one sits outside any card: an event,
+    /// or the gap between two entries.
     pub border: Option<Color>,
     pub entry: Option<usize>,
     /// Which of a thread's comments the row belongs to.
@@ -133,6 +139,7 @@ pub struct View<'a> {
     pub pr: &'a PullRequest,
     pub discussion: &'a [Comment],
     pub reviews: &'a [Review],
+    pub events: &'a [Event],
     pub threads: Vec<&'a ReviewThread>,
     /// Entries folded by hand. Threads fold through `folds`, shared with the
     /// diff.
@@ -146,6 +153,8 @@ enum Item<'a> {
     Comment(&'a Comment),
     Review(&'a Review),
     Thread(&'a ReviewThread),
+    /// With its place among the events, which run oldest first.
+    Event(usize, &'a Event),
 }
 
 impl Item<'_> {
@@ -154,6 +163,7 @@ impl Item<'_> {
             Self::Comment(comment) => &comment.id,
             Self::Review(review) => &review.id,
             Self::Thread(thread) => &thread.id,
+            Self::Event(_, event) => &event.id,
         }
     }
 
@@ -161,6 +171,7 @@ impl Item<'_> {
         match self {
             Self::Comment(comment) => &comment.created_at,
             Self::Review(review) => &review.submitted_at,
+            Self::Event(_, event) => &event.created_at,
             Self::Thread(thread) => thread
                 .comments
                 .first()
@@ -220,6 +231,11 @@ fn fingerprint(view: &View<'_>) -> u64 {
         (&review.author, &review.submitted_at, &review.body).hash(&mut hasher);
     }
 
+    for event in view.events {
+        entry(&event.id, &mut hasher);
+        (&event.actor, &event.created_at, &event.kind).hash(&mut hasher);
+    }
+
     for thread in &view.threads {
         let is_settled = ThreadState::of(thread).is_settled();
         (&thread.id, &thread.path, thread.line, thread.original_line)
@@ -249,6 +265,7 @@ pub fn build(view: &View<'_>) -> Rows {
         body_width: view.width.saturating_sub(2 * MARGIN + BORDER),
         indent: 0,
         nested: HashMap::new(),
+        is_after_event: false,
     };
 
     builder.description();
@@ -280,28 +297,59 @@ pub fn build(view: &View<'_>) -> Rows {
         .map(Item::Comment)
         .chain(view.reviews.iter().map(Item::Review))
         .chain(standalone.into_iter().map(Item::Thread))
+        .chain(
+            view.events
+                .iter()
+                .enumerate()
+                .map(|(index, event)| Item::Event(index, event)),
+        )
         .collect();
 
     // Newest first. Something not yet dated has not happened yet, so it is
     // newer than everything. Ties fall back to the id so a refetch cannot
-    // reshuffle them.
-    items.sort_by(|a, b| {
-        (!a.at().is_empty(), Reverse(a.at()), a.id()).cmp(&(
-            !b.at().is_empty(),
-            Reverse(b.at()),
-            b.id(),
-        ))
-    });
+    // reshuffle them. Events often share a second, as when marking a pull
+    // request ready requests its reviews. Those follow the order the provider
+    // listed them in, turned newest first like the rest.
+    items.sort_by(|a, b| order(a).cmp(&order(b)));
 
-    for item in items {
+    let mut items = items.into_iter().peekable();
+    while let Some(item) = items.next() {
         match item {
             Item::Comment(comment) => builder.comment(comment),
             Item::Review(review) => builder.review(review),
             Item::Thread(thread) => builder.thread(thread),
+            Item::Event(_, event) => {
+                // Commits one person added with nothing said in between read
+                // as one push, the way GitHub shows them.
+                let mut group = vec![event];
+                while let Some(&Item::Event(_, next)) = items.peek()
+                    && is_push(event)
+                    && is_push(next)
+                    && next.actor == event.actor
+                {
+                    group.push(next);
+                    items.next();
+                }
+                builder.event(&group);
+            }
         }
     }
 
     builder.rows
+}
+
+type Order<'a> = (bool, Reverse<&'a str>, (bool, Reverse<usize>, &'a str));
+
+fn order<'a>(item: &'a Item<'_>) -> Order<'a> {
+    let tie = match item {
+        Item::Event(index, _) => (true, Reverse(*index), ""),
+        _ => (false, Reverse(0), item.id()),
+    };
+    (!item.at().is_empty(), Reverse(item.at()), tie)
+}
+
+const fn is_push(event: &Event) -> bool {
+    matches!(event.kind, EventKind::Commits { .. })
 }
 
 fn review_of(thread: &ReviewThread) -> Option<&Arc<str>> {
@@ -316,6 +364,9 @@ struct Builder<'a, 'b> {
     indent: usize,
     /// Each review's threads, by review id.
     nested: HashMap<&'a Arc<str>, Vec<&'a ReviewThread>>,
+    /// Whether the last entry pushed was an event. Events stack without a
+    /// gap, as a run of small things that happened.
+    is_after_event: bool,
 }
 
 impl Builder<'_, '_> {
@@ -503,6 +554,73 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// `group` is newest first, as the tab runs. Only pushes are grouped.
+    fn event(&mut self, group: &[&Event]) {
+        let theme = self.view.theme;
+        let Some(&newest) = group.first() else {
+            return;
+        };
+        let entry = Entry::Event(Arc::clone(&newest.id));
+        let is_open = self.is_open(&entry);
+
+        let mut count = 0;
+        let mut commits = Vec::new();
+        for event in group.iter().rev() {
+            if let EventKind::Commits {
+                count: added,
+                commits: listed,
+            } = &event.kind
+            {
+                count += added;
+                commits.extend(listed);
+            }
+        }
+        let (glyph, what) = match &newest.kind {
+            EventKind::Commits { .. } => (
+                marker(is_open),
+                match count {
+                    1 => "added a commit".to_owned(),
+                    count => format!("added {count} commits"),
+                },
+            ),
+            EventKind::Other(text) => ("• ", text.clone()),
+        };
+
+        let plain = |text: String, color: Color| {
+            Span::styled(text, Style::default().fg(color))
+        };
+        let actor = format!("@{} ", newest.actor);
+        let date = crate::datetime::format_local(&newest.created_at);
+        let date = if date.is_empty() {
+            String::new()
+        } else {
+            format!(" · {date}")
+        };
+        let used = text_width(glyph) + text_width(&actor) + text_width(&date);
+        let header = vec![
+            plain(glyph.to_owned(), theme.dim),
+            plain(actor, theme.muted),
+            plain(
+                truncate(&what, self.body_width.saturating_sub(used)),
+                theme.muted,
+            ),
+            plain(date, theme.dim),
+        ];
+        self.push_event(entry, header);
+
+        if !is_open {
+            return;
+        }
+        for commit in commits {
+            let oid = format!("  {} ", commit.oid);
+            let room = self.body_width.saturating_sub(text_width(&oid));
+            self.push_event_row(vec![
+                plain(oid, theme.dim),
+                plain(truncate(&commit.title, room), theme.muted),
+            ]);
+        }
+    }
+
     fn is_open(&self, entry: &Entry) -> bool {
         !self.view.closed.contains(entry.id())
     }
@@ -545,7 +663,18 @@ impl Builder<'_, '_> {
         header: Vec<Span<'static>>,
         comment: Option<usize>,
     ) {
-        if !self.rows.all.is_empty() {
+        self.start_entry(entry, false);
+        self.push(header, border, comment, None);
+    }
+
+    fn push_event(&mut self, entry: Entry, header: Vec<Span<'static>>) {
+        self.start_entry(entry, true);
+        self.push_event_row(header);
+    }
+
+    fn start_entry(&mut self, entry: Entry, is_event: bool) {
+        let is_stacked = is_event && self.is_after_event;
+        if !self.rows.all.is_empty() && !is_stacked {
             self.rows.all.push(Row {
                 spans: Vec::new(),
                 border: None,
@@ -556,9 +685,20 @@ impl Builder<'_, '_> {
             });
         }
 
+        self.is_after_event = is_event;
         self.rows.starts.push(self.rows.all.len());
         self.rows.entries.push(entry);
-        self.push(header, border, comment, None);
+    }
+
+    fn push_event_row(&mut self, spans: Vec<Span<'static>>) {
+        self.rows.all.push(Row {
+            spans,
+            border: None,
+            entry: Some(self.rows.entries.len() - 1),
+            comment: None,
+            details: None,
+            indent: 0,
+        });
     }
 
     fn push_row(&mut self, spans: Vec<Span<'static>>, border: Color) {

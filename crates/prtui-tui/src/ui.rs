@@ -579,21 +579,31 @@ fn draw_conversation(frame: &mut Frame, app: AppView<'_>, layout: &Layout) {
         .enumerate()
         .map(|(offset, row)| {
             let is_focused = cursor.scroll + offset == cursor.index;
-            match row.border {
-                Some(border) => thread_card_line(
+            if let Some(border) = row.border {
+                return thread_card_line(
                     conversation::MARGIN + row.indent,
                     width,
                     row.spans.clone(),
                     Some(border),
                     theme,
                     is_focused,
-                ),
-                None if is_focused => Line::from(Span::styled(
-                    " ".repeat(width),
-                    Style::default().bg(theme.cursor),
-                )),
-                None => Line::default(),
+                );
             }
+
+            // An event, or the gap between two entries, sits on the page
+            // itself rather than on a card.
+            let mut spans = row.spans.clone();
+            if is_focused {
+                let used = spans.iter().map(Span::width).sum::<usize>();
+                spans.push(Span::raw(" ".repeat(
+                    width.saturating_sub(conversation::MARGIN + used),
+                )));
+                for span in &mut spans {
+                    span.style = span.style.bg(theme.cursor);
+                }
+            }
+            spans.insert(0, Span::raw(" ".repeat(conversation::MARGIN)));
+            Line::from(spans)
         })
         .collect();
 

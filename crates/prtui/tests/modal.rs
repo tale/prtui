@@ -95,6 +95,7 @@ fn replace_threads(app: &mut App, mut threads: Vec<prtui_core::ReviewThread>) {
     let view = app.view();
     let pr = view.pr.cloned().unwrap_or_default();
     let discussion = view.discussion.to_vec();
+    let events = view.events().to_vec();
     let viewed = view
         .files
         .iter()
@@ -110,6 +111,7 @@ fn replace_threads(app: &mut App, mut threads: Vec<prtui_core::ReviewThread>) {
         threads,
         discussion,
         reviews: Vec::new(),
+        events,
         pending_review: None,
         viewed,
     });
@@ -3373,6 +3375,11 @@ fn the_conversation_tab_pins_the_description_above_the_newest_entry() {
                 .pr_threads()
                 .find(|thread| thread.id == *id)
                 .map(|thread| thread.comments[0].created_at.clone()),
+            Entry::Event(_) => view
+                .events()
+                .iter()
+                .find(|event| event.id == *id)
+                .map(|event| event.created_at.clone()),
             Entry::Description(_) => None,
         }
         .unwrap_or_else(|| panic!("{entry:?} is not in the pull request"))
@@ -3397,10 +3404,81 @@ fn the_conversation_tab_pins_the_description_above_the_newest_entry() {
         .collect();
     assert!(dates.is_sorted_by(|a, b| a >= b), "{dates:?}");
 
+    let said = entries[1..]
+        .iter()
+        .filter(|entry| !matches!(entry, Entry::Event(_)))
+        .count();
     let total = view.discussion.len()
         + view.reviews().len()
         + view.pr_threads().count();
-    assert_eq!(entries.len() - 1, total, "{entries:?}");
+    assert_eq!(said, total, "{entries:?}");
+}
+
+#[test]
+fn events_stack_and_commits_pushed_together_read_as_one_push() {
+    use prtui_core::{Event, EventKind, PushedCommit};
+    use prtui_tui::layout::conversation::Entry;
+
+    let push = |id: &str, at: &str, oid: &str| Event {
+        id: id.into(),
+        actor: "alice".to_owned(),
+        created_at: at.to_owned(),
+        kind: EventKind::Commits {
+            count: 1,
+            commits: vec![PushedCommit {
+                oid: oid.to_owned(),
+                title: format!("commit {oid}"),
+            }],
+        },
+    };
+    let mut meta = parse_meta(include_bytes!("fixtures/meta.json")).unwrap();
+    meta.events = vec![
+        push("first", "2024-06-01T10:00:00Z", "aaa1111"),
+        push("second", "2024-06-01T10:05:00Z", "bbb2222"),
+        Event {
+            id: "label".into(),
+            actor: "bob".to_owned(),
+            created_at: "2024-06-01T11:00:00Z".to_owned(),
+            kind: EventKind::Other("added the bug label".to_owned()),
+        },
+    ];
+    let mut app = load();
+    app.set_meta(meta);
+    press(&mut app, "1gt");
+
+    let rows = page(&app);
+    assert_eq!(
+        rows.entries()[1..3],
+        [Entry::Event("label".into()), Entry::Event("second".into())]
+    );
+
+    let text = |row: usize| -> String {
+        rows.get(row)
+            .unwrap()
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    };
+    let push = Entry::Event("second".into());
+    let start = (0..rows.len())
+        .find(|&row| rows.entry_at(row) == Some(&push))
+        .unwrap();
+    assert_eq!(
+        rows.entry_at(start - 1),
+        Some(&Entry::Event("label".into()))
+    );
+    assert!(
+        text(start).contains("@alice added 2 commits"),
+        "{}",
+        text(start)
+    );
+    assert!(text(start + 1).contains("aaa1111 commit aaa1111"));
+    assert!(text(start + 2).contains("bbb2222 commit bbb2222"));
+
+    go_to_entry(&mut app, &push);
+    press(&mut app, "za");
+    assert_eq!(rows_of(&page(&app), &push), 1);
 }
 
 #[test]

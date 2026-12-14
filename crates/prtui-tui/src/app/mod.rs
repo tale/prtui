@@ -36,8 +36,8 @@ use keymap::{Keymap, Resolution};
 use link::{Errand, Link};
 use mode::{Mode, Selection};
 use prtui_core::{
-    ChangedFile, Comment, DiffLine, Meta, PullRequest, Review, ReviewThread,
-    Summary,
+    ChangedFile, Comment, DiffLine, Event, Meta, PullRequest, Review,
+    ReviewThread, Summary,
 };
 use review::{Request, Sent, Submission};
 use search::Query;
@@ -379,6 +379,7 @@ struct ReviewState {
 
     discussion: Vec<Comment>,
     reviews: Vec<Review>,
+    events: Vec<Event>,
     summary: SummaryState,
     summary_generation: u64,
 
@@ -887,6 +888,7 @@ impl App {
         self.review.pending_review = meta.pending_review;
         self.review.discussion = meta.discussion;
         self.review.reviews = meta.reviews;
+        self.review.events = meta.events;
         self.review.pr = Some(meta.pr);
         self.reseed_drafts();
         self.create_drafts();
