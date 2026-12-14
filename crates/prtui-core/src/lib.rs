@@ -312,11 +312,51 @@ pub struct Meta {
     pub discussion: Vec<Comment>,
     /// Reviews submitted so far, oldest first.
     pub reviews: Vec<Review>,
+    /// What was done to the pull request rather than said about it, oldest
+    /// first.
+    pub events: Vec<Event>,
     /// The review the viewer has open but not submitted, which every draft is
     /// filed against once the first one has opened it.
     pub pending_review: Option<Arc<str>>,
     /// Paths the viewer has already read through.
     pub viewed: HashSet<Arc<str>>,
+}
+
+/// Something done to a pull request: a push, a label, a merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    /// Opaque provider identifier.
+    pub id: Arc<str>,
+    /// Display name of whoever did it, empty when the account is gone.
+    pub actor: String,
+    /// Provider-formatted time it happened.
+    pub created_at: String,
+    /// What was done.
+    pub kind: EventKind,
+}
+
+/// What an [`Event`] did.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum EventKind {
+    /// Commits added to the branch.
+    Commits {
+        /// How many were added, which can be more than are listed.
+        count: usize,
+        /// The commits, oldest first. A provider that leaves some out lists a
+        /// line summing them up in their place.
+        commits: Vec<PushedCommit>,
+    },
+    /// Anything else, phrased to follow the actor: "added the bug label".
+    Other(String),
+}
+
+/// A commit as an event lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PushedCommit {
+    /// Commit identifier, abbreviated as the provider gives it.
+    pub oid: String,
+    /// First line of the commit message.
+    pub title: String,
 }
 
 /// A submitted review: its verdict and the summary written with it.

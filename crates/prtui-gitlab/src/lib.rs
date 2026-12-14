@@ -13,8 +13,8 @@ mod wire;
 
 use anyhow::{Context, Result, bail};
 use prtui_core::{
-    AddedThread, ChangedFile, Comment, CommitLog, Meta, NewThread, Parent,
-    Provider, PullRequestList, PullRequestOverview, Repo, ReviewEvent,
+    AddedThread, ChangedFile, Comment, CommitLog, Event, Meta, NewThread,
+    Parent, Provider, PullRequestList, PullRequestOverview, Repo, ReviewEvent,
     ReviewThread, Summary,
 };
 use serde::de::DeserializeOwned;
@@ -317,10 +317,14 @@ async fn fetch_range(
 async fn fetch_meta(repo: &Repo, number: u32) -> Result<Meta> {
     let discussions_path = format!("/merge_requests/{number}/discussions");
     let drafts_path = format!("/merge_requests/{number}/draft_notes");
-    let (mr, discussions, drafts) = tokio::try_join!(
+    let states_path = format!("/merge_requests/{number}/resource_state_events");
+    let labels_path = format!("/merge_requests/{number}/resource_label_events");
+    let (mr, discussions, drafts, states, labels) = tokio::try_join!(
         merge_request(repo, number),
         read_all::<WireDiscussion>(repo, &discussions_path, "discussions"),
         read_all::<WireDraftNote>(repo, &drafts_path, "draft notes"),
+        read_all::<wire::WireStateEvent>(repo, &states_path, "state events"),
+        read_all::<wire::WireLabelEvent>(repo, &labels_path, "label events"),
     )?;
 
     let viewer = if drafts.is_empty() {
@@ -329,13 +333,15 @@ async fn fetch_meta(repo: &Repo, number: u32) -> Result<Meta> {
         Some(current_user(repo).await?)
     };
 
-    meta(mr, discussions, drafts, viewer.as_ref())
+    let events = wire::events(&discussions, states, labels);
+    meta(mr, discussions, drafts, events, viewer.as_ref())
 }
 
 fn meta(
     mr: WireMergeRequest,
     discussions: Vec<WireDiscussion>,
     drafts: Vec<WireDraftNote>,
+    events: Vec<Event>,
     viewer: Option<&wire::WireUser>,
 ) -> Result<Meta> {
     let number = mr.iid;
@@ -365,6 +371,7 @@ fn meta(
         threads,
         discussion,
         reviews,
+        events,
         // GitLab publishes drafts by merge request, without a review object.
         pending_review: has_drafts
             .then(|| Arc::from(number.to_string()) as Arc<str>),
@@ -916,7 +923,8 @@ mod tests {
             name: Some("Reviewer".to_owned()),
         };
 
-        let meta = meta(mr, Vec::new(), drafts, Some(&viewer)).unwrap();
+        let meta =
+            meta(mr, Vec::new(), drafts, Vec::new(), Some(&viewer)).unwrap();
         assert_eq!(meta.pr.author, "MR Author");
         assert_eq!(meta.discussion[0].author, "Reviewer");
         assert_eq!(meta.threads[0].comments[0].author, "Reviewer");

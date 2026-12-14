@@ -13,7 +13,9 @@ use crate::layout::Layout;
 use crate::layout::conversation;
 use crate::renderer::Theme;
 use crate::vim::Cursor;
-use prtui_core::{ChangedFile, Comment, PullRequest, Review, ReviewThread};
+use prtui_core::{
+    ChangedFile, Comment, Event, PullRequest, Review, ReviewThread,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -96,6 +98,10 @@ impl<'a> View<'a> {
 
     pub fn reviews(self) -> &'a [Review] {
         &self.app.review.reviews
+    }
+
+    pub fn events(self) -> &'a [Event] {
+        &self.app.review.events
     }
 
     pub const fn tab(self) -> Tab {

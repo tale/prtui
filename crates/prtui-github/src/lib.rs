@@ -21,12 +21,49 @@ mod wire;
 use transport::{
     Retry, check, get, graphql, next_page, post, token, write_token,
 };
+
+/// The events the conversation tab lists. Cross-references, assignments and
+/// the like are left out: GitHub shows them, but they say little about how the
+/// change itself got here.
+macro_rules! timeline {
+    ($args:literal) => {
+        concat!(
+            "timeline: timelineItems(", $args, " itemTypes:[",
+            "PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT, ",
+            "LABELED_EVENT, UNLABELED_EVENT, ",
+            "REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, ",
+            "RENAMED_TITLE_EVENT, BASE_REF_CHANGED_EVENT, ",
+            "READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, ",
+            "MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          ... on PullRequestCommit { id commit { abbreviatedOid messageHeadline committedDate author { name user { login } } } }
+          ... on HeadRefForcePushedEvent { id createdAt actor { login } beforeCommit { abbreviatedOid } afterCommit { abbreviatedOid } }
+          ... on LabeledEvent { id createdAt actor { login } label { name } }
+          ... on UnlabeledEvent { id createdAt actor { login } label { name } }
+          ... on ReviewRequestedEvent { id createdAt actor { login } requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } }
+          ... on ReviewRequestRemovedEvent { id createdAt actor { login } requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } }
+          ... on RenamedTitleEvent { id createdAt actor { login } previousTitle currentTitle }
+          ... on BaseRefChangedEvent { id createdAt actor { login } previousRefName currentRefName }
+          ... on ReadyForReviewEvent { id createdAt actor { login } }
+          ... on ConvertToDraftEvent { id createdAt actor { login } }
+          ... on MergedEvent { id createdAt actor { login } mergeRefName commit { abbreviatedOid } }
+          ... on ClosedEvent { id createdAt actor { login } }
+          ... on ReopenedEvent { id createdAt actor { login } }
+        }
+      }"
+        )
+    };
+}
+
 /// The first page of every connection the review needs.
 ///
 /// A connection GitHub caps at 100 arrives short of the whole review, so each
 /// one carries the cursor that reads the rest. Most reviews fit in one page and
 /// pay for exactly this one round trip; see [`complete_meta`] for the overflow.
-const THREADS_QUERY: &str = r"
+const THREADS_QUERY: &str = concat!(
+    r"
 query($owner:String!, $repo:String!, $number:Int!) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
@@ -56,10 +93,14 @@ query($owner:String!, $repo:String!, $number:Int!) {
           }
         }
       }
+      ",
+    timeline!("first:100,"),
+    r"
     }
   }
 }
-";
+"
+);
 
 /// The later pages, one query per connection.
 ///
@@ -77,6 +118,20 @@ query($owner:String!, $repo:String!, $number:Int!, $after:String!) {
   }
 }
 ";
+
+const MORE_TIMELINE_QUERY: &str = concat!(
+    r"
+query($owner:String!, $repo:String!, $number:Int!, $after:String!) {
+  repository(owner:$owner, name:$repo) {
+    pullRequest(number:$number) {
+      ",
+    timeline!("first:100, after:$after,"),
+    r"
+    }
+  }
+}
+"
+);
 
 const MORE_DISCUSSION_QUERY: &str = r"
 query($owner:String!, $repo:String!, $number:Int!, $after:String!) {
@@ -1345,6 +1400,7 @@ fn complete_meta(
             MORE_DISCUSSION_QUERY,
             "fetching pull request comments",
         ),
+        ("timeline", MORE_TIMELINE_QUERY, "fetching the timeline"),
     ] {
         drain(&mut pr[field], |after| {
             let mut answer = page(query, what, after)?;

@@ -494,6 +494,7 @@ fn build_conversation(app: AppView<'_>, area: Rect) -> Arc<conversation::Rows> {
         pr,
         discussion: app.discussion,
         reviews: app.reviews(),
+        events: app.events(),
         threads: app.pr_threads().collect(),
         closed: app.conversation_closed(),
         folds: app.focus().folds,

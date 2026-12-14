@@ -141,7 +141,7 @@ impl App {
                 .iter()
                 .find(|review| review.id == *id)
                 .map(|review| review.body.as_str()),
-            None => None,
+            Some(Entry::Event(_)) | None => None,
         };
 
         let quote = body.map(quote).unwrap_or_default();
@@ -205,6 +205,7 @@ impl App {
                 .link_target
                 .clone()
                 .map(Link::Review),
+            Entry::Event(_) => None,
             Entry::Thread(id) => {
                 let index = rows.get(row)?.comment?;
                 self.thread(id)?
