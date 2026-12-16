@@ -18,7 +18,7 @@ Press `?` in prtui for the reference available in your current mode.
 | `h` / `l`, `←` / `→` | Focus file tree / diff                         |
 | `Tab`                | Switch panes                                   |
 | `]` / `[`            | Next / previous file                           |
-| `}` / `{`            | Next / previous open thread                    |
+| `}` / `{`            | Next / previous open thread or entry           |
 | `/`                  | Search the panel or diff; filter the file tree |
 | `n` / `N`            | Next / previous match                          |
 
@@ -27,35 +27,40 @@ and `42G` jumps to line 42.
 
 ## Read
 
-| Key     | Action                                               |
-| ------- | ---------------------------------------------------- |
-| `Enter` | Open or expand the item under the cursor             |
-| `E`     | Reveal all hidden lines in the file                  |
-| `K`     | Open description, review history, and discussion     |
-| `L`     | Select all changes, changes since review, or commits |
-| `gx`    | Open the pull request in a browser                   |
-| `gy`    | Copy the pull request's link                         |
-| `y`     | Copy a permalink to the file, lines, or comment      |
-| `?`     | Open the key reference                               |
-| `Esc`   | Leave the thread, selection, search, or panel        |
+| Key                      | Action                                                 |
+| ------------------------ | ------------------------------------------------------ |
+| `Enter`                  | Open or expand the item under the cursor               |
+| `E`                      | Reveal all hidden lines in the file                    |
+| `K`                      | Open the Conversation tab                              |
+| `Shift+Tab`, `gt` / `gT` | Next / previous tab                                    |
+| `za`                     | Fold or unfold the thread or entry                     |
+| `zo` / `zc`              | Unfold / fold the thread or entry                      |
+| `zR` / `zM`              | Unfold / fold every thread in the file, or every entry |
+| `gd`                     | Show the thread in the diff from the Conversation tab  |
+| `L`                      | Select all changes, changes since review, or commits   |
+| `gx`                     | Open the pull request in a browser                     |
+| `gy`                     | Copy the pull request's link                           |
+| `y`                      | Copy a permalink to the file, lines, or comment        |
+| `?`                      | Open the key reference                                 |
+| `Esc`                    | Leave the thread, selection, search, or panel          |
 
 In a panel, `q` closes it. In the commits panel, `v` starts a range selection;
 move to its end and press `Enter` to apply it.
 
 ## Respond & finish
 
-| Key       | Action                                        |
-| --------- | --------------------------------------------- |
-| `c`       | Comment, reply, or edit a draft at the cursor |
-| `C`       | Write a file comment                          |
-| `v` / `V` | Select lines for a comment                    |
-| `e`       | Edit the draft under the cursor               |
-| `d`       | Delete the draft under the cursor             |
-| `R`       | Resolve or reopen a thread                    |
-| `x`       | Toggle viewed and open the next unviewed file |
-| `s`       | Open the review submission form               |
-| `q`       | Leave the review                              |
-| `Ctrl+c`  | Exit prtui                                    |
+| Key       | Action                                                                  |
+| --------- | ----------------------------------------------------------------------- |
+| `c`       | Comment, reply, or edit a draft at the cursor                           |
+| `C`       | Write a file comment, or a pull request comment on the Conversation tab |
+| `v` / `V` | Select lines for a comment                                              |
+| `e`       | Edit the draft under the cursor                                         |
+| `d`       | Delete the draft under the cursor                                       |
+| `R`       | Resolve or reopen a thread                                              |
+| `x`       | Toggle viewed and open the next unviewed file                           |
+| `s`       | Open the review submission form                                         |
+| `q`       | Leave the review                                                        |
+| `Ctrl+c`  | Exit prtui                                                              |
 
 ## Composer & review form
 
@@ -91,7 +96,7 @@ Press `:`, type a command, then `Enter`. `Esc` cancels. `↑` / `↓` recall com
 | `:q` / `:quit`    | Leave the review                   |
 
 A trailing `!` is accepted and ignored, so `:e!` and `:q!` work as in Vim.
-Named actions also work as commands, for example `:next-file`, `:overview`,
+Named actions also work as commands, for example `:next-file`, `:conversation`,
 `:commits`, and `:expand-file`.
 
 The dashboard refreshes whenever you return from a review. Use `:e` or

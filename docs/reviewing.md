@@ -20,7 +20,7 @@ Press `/` to filter the tree or search the current diff. `Enter` keeps the searc
 `Esc` cancels it. Use `n` / `N` for the next or previous match and `:noh` to clear it.
 
 Press `Enter` on a folded region to reveal context, or `E` to expand the whole
-file. Press `K` for the description, review history, and discussion.
+file.
 
 ## Write a comment
 
@@ -49,12 +49,30 @@ or reopening a thread also takes effect immediately.
 
 ## Follow threads
 
-Use `}` / `{` to jump to the next or previous open thread. `Enter` opens or
-collapses the thread under the cursor. Press `c` to reply, `R` to resolve or reopen
-it, and `Esc` to return focus to the code.
+Use `}` / `{` to jump to the next or previous open thread. Open threads and
+drafts start expanded, and resolved and outdated threads start folded. `za`
+folds or unfolds the thread under the cursor, and `zR` / `zM` unfold or fold
+every thread in the file. Press `c` to reply, `R` to resolve or reopen a thread,
+and `Esc` to return focus to the code.
 
 `gx` opens the pull request in your browser and `gy` copies its link. `y` copies
 a permalink to the file, selected lines, or comment.
+
+## Read the conversation
+
+Press `K` or `Shift+Tab` to open the Conversation tab, and `Shift+Tab` again to
+return to the files. The description stays at the top. Below it, comments,
+reviews, and events such as pushes, labels, and merges are listed newest first.
+Inline threads appear under the review that started them.
+
+Use `}` / `{` to step between entries and the fold keys to collapse them. On
+the tab, `c` replies to a thread or quotes the entry under the cursor in a new
+comment, and `C` writes a new comment. Comments post immediately. `R` resolves
+or reopens a thread, and `gd` shows it in the diff. `y` and `gx` copy or open
+a link to the entry under the cursor.
+
+The sidebar lists the required approvals and code owners of the pull request,
+on GitHub and GitLab Premium.
 
 ## Review specific commits
 
